@@ -29,8 +29,9 @@ def stored_hash(conn, user_id):
     """Read a password hash from the table (User objects don't include it)."""
     return conn.execute("SELECT password_hash FROM users WHERE user_id = ?", (user_id,)).fetchone()[0]
 
-
-# --- Database setup ------------------------------------------------------------
+# ------------------------------------------------------------
+#    Database setup
+# ------------------------------------------------------------
 
 def test_initialization_is_repeatable(conn):
     """Creating the tables again keeps existing accounts."""
@@ -70,8 +71,9 @@ def test_accounts_db_path_follows_the_setting(monkeypatch, tmp_path):
     monkeypatch.setenv("BIRDSEYE_ACCOUNTS_DB", str(tmp_path / "other.db"))
     assert accounts.accounts_db_path() == tmp_path / "other.db"
 
-
-# --- Password hashing ---------------------------------------------------------
+# ------------------------------------------------------------
+#     Password hashing
+# ------------------------------------------------------------
 
 def test_password_is_stored_only_as_a_hash(conn):
     """Only the hash is saved, and it checks the right password but not a wrong one."""
@@ -111,8 +113,9 @@ def test_malformed_hashes_never_verify(bad_hash):
     """A damaged or unknown hash fails the check instead of crashing."""
     assert not accounts.verify_password("password1", bad_hash)
 
-
-# --- Creating accounts ------------------------------------------------------------
+# ------------------------------------------------------------
+#     Creating accounts
+# ------------------------------------------------------------
 
 def test_new_user_defaults(conn):
     """Email is trimmed and lowercased, and new accounts are ordinary users."""
@@ -182,8 +185,61 @@ def test_weak_passwords_are_rejected(conn, password):
     # Nothing was saved.
     assert accounts.list_users(conn) == []
 
+# ------------------------------------------------------------
+#     Signing in
+# ------------------------------------------------------------
 
-# --- Admin actions -----------------------------------------------------------------
+def test_sign_in_returns_the_user_and_records_the_time(conn):
+    """The right email and password return the user and save the sign-in time."""
+    accounts.create_user(conn, "John", "Snow", "john@example.com", "password1")
+
+    # Sign in with untidy capitalization and spacing in the email.
+    user = accounts.authenticate(conn, " JOHN@example.com ", "password1")
+
+    # The right user came back, with a sign-in time.
+    assert user.email == "john@example.com"
+    assert user.last_login_at is not None
+
+
+def test_wrong_password_and_unknown_email_give_the_same_error(conn):
+    """A failed sign-in never says whether the email has an account."""
+    accounts.create_user(conn, "John", "Snow", "john@example.com", "password1")
+
+    # Wrong password for a real account.
+    with pytest.raises(AccountError) as wrong_password:
+        accounts.authenticate(conn, "john@example.com", "password2")
+
+    # Email with no account.
+    with pytest.raises(AccountError) as unknown_email:
+        accounts.authenticate(conn, "nobody@example.com", "password1")
+
+    # Both errors have exactly the same message.
+    assert str(wrong_password.value) == str(unknown_email.value) == accounts.SIGN_IN_FAILED
+
+
+def test_failed_sign_in_doesnt_record_a_time(conn):
+    """A wrong password leaves the last sign-in time unchanged."""
+    user = accounts.create_user(conn, "John", "Snow", "john@example.com", "password1")
+    with pytest.raises(AccountError):
+        accounts.authenticate(conn, "john@example.com", "password2")
+    assert accounts.get_user(conn, user.user_id).last_login_at is None
+
+
+def test_sign_in_uses_a_reset_password(conn):
+    """After a password reset, only the new password signs in."""
+    user = accounts.create_user(conn, "John", "Snow", "john@example.com", "password1")
+    accounts.set_password(conn, user.user_id, "newpassword2")
+
+    # New password works.
+    assert accounts.authenticate(conn, "john@example.com", "newpassword2").user_id == user.user_id
+
+    # Old password doesn't.
+    with pytest.raises(AccountError):
+        accounts.authenticate(conn, "john@example.com", "password1")
+
+# ------------------------------------------------------------
+#     Admin actions
+# ------------------------------------------------------------
 
 def test_password_reset_replaces_the_hash(conn):
     """After a reset, the new password works and the old one doesn't."""

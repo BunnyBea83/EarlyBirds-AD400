@@ -1,4 +1,4 @@
-"""Local user accounts: the login database, password hashing and sign-up.
+"""Local user accounts: the login database, password hashing, sign-up and sign-in.
 
 Accounts are kept in their own SQLite file (data/processed/accounts.db), separate
 from the job data, so rebuilding birdseye.db never removes them.
@@ -33,12 +33,15 @@ _SCRYPT_MAXMEM = 2**28  # these settings need about 128 MiB
 
 MAX_NAME_LENGTH = 50
 
+# Shown for any failed sign-in, so the form never reveals which emails have accounts.
+SIGN_IN_FAILED = "Email or password is incorrect."
+
 # Simple check for something@something.something with no spaces.
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class AccountError(ValueError):
-    """A sign-up or admin request that can't be completed. The message is safe to show users."""
+    """A sign-up, sign-in or admin request that can't be completed. The message is safe to show users."""
 
 
 @dataclass(frozen=True)
@@ -201,7 +204,7 @@ def create_user(
         raise AccountError("Role must be 'user' or 'admin'.")
     # Notify if account already exists
     if get_user_by_email(conn, email) is not None:
-        raise AccountError("An account with that email already exists.")
+        raise AccountError("An account with that email already exists. Sign in instead.")
     try:
         with conn:
             # Run the SQL call
@@ -214,7 +217,7 @@ def create_user(
             )
     # Two sign-ups with the same email at once
     except sqlite3.IntegrityError as error:
-        raise AccountError("An account with that email already exists.") from error
+        raise AccountError("An account with that email already exists. Sign in instead.") from error
     return get_user(conn, cursor.lastrowid)
 
 
@@ -250,6 +253,49 @@ def list_users(conn: sqlite3.Connection) -> list[User]:
     ).fetchall()
     return [User(*row) for row in rows]
 
+
+# ---------------------------------------------------------------
+#     Signing in
+# ---------------------------------------------------------------
+
+def authenticate(conn: sqlite3.Connection, email: str, password: str) -> User:
+    """Return the user if the email and password match, or raise AccountError(SIGN_IN_FAILED).
+
+    The error and the time taken are the same for an unknown email and a wrong
+    password, so signing in never reveals which emails have accounts.
+    """
+    # Find the account's ID and stored hash by email (any capitalization)
+    row = conn.execute(
+        "SELECT user_id, password_hash FROM users WHERE email = ?", (normalize_email(email),)
+    ).fetchone()
+    # Unknown email: check against a dummy hash anyway so it takes as long as a real check
+    if row is None:
+        verify_password(password, _dummy_hash())
+        raise AccountError(SIGN_IN_FAILED)
+    # Wrong password
+    user_id, stored_hash = row
+    if not verify_password(password, stored_hash):
+        raise AccountError(SIGN_IN_FAILED)
+    # Correct: record the sign-in time and return the user
+    with conn:
+        conn.execute("UPDATE users SET last_login_at = ? WHERE user_id = ?", (_now(), user_id))
+    return get_user(conn, user_id)
+
+
+# Made on first use, then reused for every unknown-email sign-in
+_dummy: str | None = None
+
+
+def _dummy_hash() -> str:
+    """A hash of a made-up password, used to make failed sign-ins take the same time."""
+    global _dummy
+    if _dummy is None:
+        _dummy = hash_password("not-a-real-password-0")
+    return _dummy
+
+# ---------------------------------------------------------------
+#     Admin
+# ---------------------------------------------------------------
 
 def set_password(conn: sqlite3.Connection, user_id: int, new_password: str) -> None:
     """Replace a user's password, using the same rules as sign-up."""
