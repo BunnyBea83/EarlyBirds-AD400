@@ -80,15 +80,35 @@ def test_resume_review_cancel_and_save(tmp_path, monkeypatch):
         assert profiles.get_profile(conn, user.user_id).skills == ["Structured Query Language"]
 
     _upload(app)
+    jobs_editor = app.data_editor[1]
+    app.session_state[jobs_editor.key] = {
+        "edited_rows": {},
+        "added_rows": [
+            {
+                "Title": "Developer",
+                "Company": "Example Co",
+                "Start date": "2018-06-23",
+                "End date": "2019-08-15",
+            },
+            {"Title": "Engineer", "Company": "Example Co", "Start date": "2021-04-12"},
+        ],
+        "deleted_rows": [],
+    }
     _click(app, "Save to profile")
-    assert [message.value for message in app.success] == ["Resume saved. Added 1 skills and 0 jobs."]
+    assert [message.value for message in app.success] == ["Resume saved. Added 1 skills and 2 jobs."]
 
     _upload(app)
     _click(app, "Save to profile")
     with closing(accounts.connect(db)) as conn:
         profile = profiles.get_profile(conn, user.user_id)
         assert profile.skills == ["Python", "Structured Query Language"]
-        assert len(profile.experience) == 1
+        assert {
+            (job.title, job.start_date, job.end_date, job.source) for job in profile.experience
+        } == {
+            ("Data Analyst", "2020-01", None, "manual"),
+            ("Developer", "2018-06", "2019-08", "resume"),
+            ("Engineer", "2021-04", None, "resume"),
+        }
         assert not profiles.get_profile(conn, other.user_id).skills
         assert conn.execute("SELECT user_id, is_current FROM resumes").fetchall() == [(user.user_id, 1)]
         assert conn.execute("SELECT content FROM resume_contents").fetchall() == [(RESUME,)]
