@@ -222,3 +222,15 @@ def test_deleting_a_user(conn):
     # Deleting the same user again is reported as an error.
     with pytest.raises(AccountError, match="No account"):
         accounts.delete_user(conn, user.user_id)
+
+
+def test_deleted_ids_are_never_reused(conn):
+    """A new account never gets the ID of a deleted one, even the most recent."""
+    # Create two accounts and delete the newest (the one SQLite would otherwise reuse).
+    accounts.create_user(conn, "John", "Snow", "john@example.com", "password1")
+    jane = accounts.create_user(conn, "Jane", "Doe", "jane@example.com", "password2")
+    accounts.delete_user(conn, jane.user_id)
+
+    # The next account gets a new, higher ID.
+    new = accounts.create_user(conn, "Sam", "Lee", "sam@example.com", "password3")
+    assert new.user_id > jane.user_id
