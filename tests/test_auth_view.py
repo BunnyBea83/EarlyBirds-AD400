@@ -231,12 +231,16 @@ def test_sign_out_brings_back_empty_forms(existing_user, app):
     assert app.text_input(key="sidebar-sign-in-password").value == ""
 
 
-def test_deleted_account_is_signed_out(existing_user, app, accounts_db):
+@pytest.mark.parametrize("replace_account", [False, True])
+def test_deleted_account_is_signed_out(existing_user, app, accounts_db, replace_account):
     """If a signed-in user's account is deleted, they're signed out on the next page load."""
     app = _sign_in(app, "jane@example.com", "password1")
     # Delete the account behind the app's back (as the admin script would)
     with closing(accounts.connect(accounts_db)) as conn:
         accounts.delete_user(conn, existing_user.user_id)
+        if replace_account:
+            replacement = accounts.create_user(conn, "New", "User", "new@example.com", "password2")
+            assert replacement.user_id == existing_user.user_id
     # Next page load: nobody is signed in
     app = app.run()
     assert not app.exception

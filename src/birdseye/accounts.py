@@ -59,6 +59,7 @@ class User:
     created_at: str
     # None until the user first signs in
     last_login_at: str | None
+    identity: str
 
 # ---------------------------------------------------------------
 #     Database
@@ -97,9 +98,16 @@ def initialize_accounts(conn: sqlite3.Connection) -> None:
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
                 created_at TEXT NOT NULL,
-                last_login_at TEXT
+                last_login_at TEXT,
+                identity TEXT NOT NULL DEFAULT ''
             )
         """)
+    if not any(row[1] == "identity" for row in conn.execute("PRAGMA table_info(users)")):
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not any(row[1] == "identity" for row in conn.execute("PRAGMA table_info(users)")):
+                conn.execute("ALTER TABLE users ADD COLUMN identity TEXT NOT NULL DEFAULT ''")
+                conn.execute("UPDATE users SET identity = lower(hex(randomblob(16)))")
     # Profile, skills, experience and resume tables (see profiles.py)
     initialize_profiles(conn)
 
@@ -163,13 +171,14 @@ def verify_password(password: str, stored_hash: str) -> bool:
         if scheme != "scrypt":
             return False
         # Hash the typed in password
+        expected_digest = _unb64(expected)
         digest = _scrypt(password, _unb64(salt), int(n), int(r), int(p))
     # Handle broken hashes
     # Can occur from a hash stored in an incorrect format, a bad setting, or a bad salt
     except (ValueError, TypeError):
         return False
     # compare_digest takes the same time however close the guess is.
-    return hmac.compare_digest(digest, _unb64(expected))
+    return hmac.compare_digest(digest, expected_digest)
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
@@ -192,7 +201,7 @@ def _unb64(text: str) -> bytes:
 # Queries use ? placeholders, which prevents SQL injection.
 
 # Columns that make up a User, in the same order as its fields.
-_USER_COLUMNS = "user_id, email, first_name, last_name, role, created_at, last_login_at"
+_USER_COLUMNS = "user_id, email, first_name, last_name, role, created_at, last_login_at, identity"
 
 def create_user(
     conn: sqlite3.Connection, first_name: str, last_name: str, email: str, password: str, *, role: str = "user"
@@ -211,17 +220,17 @@ def create_user(
     try:
         with conn:
             # Run the SQL call
-            cursor = conn.execute(
+            row = conn.execute(
                 # Add new user details into user table
-                "INSERT INTO users(email, first_name, last_name, password_hash, role, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO users(email, first_name, last_name, password_hash, role, created_at, identity)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING " + _USER_COLUMNS,
                 # These values replace '?'
-                (email, first_name, last_name, hash_password(password), role, _now()),
-            )
+                (email, first_name, last_name, hash_password(password), role, _now(), secrets.token_hex(16)),
+            ).fetchone()
     # Two sign-ups with the same email at once
     except sqlite3.IntegrityError as error:
         raise AccountError("An account with that email already exists. Sign in instead.") from error
-    return get_user(conn, cursor.lastrowid)
+    return User(*row)
 
 
 def get_user(conn: sqlite3.Connection, user_id: int) -> User | None:
@@ -269,20 +278,26 @@ def authenticate(conn: sqlite3.Connection, email: str, password: str) -> User:
     """
     # Find the account's ID and stored hash by email (any capitalization)
     row = conn.execute(
-        "SELECT user_id, password_hash FROM users WHERE email = ?", (normalize_email(email),)
+        "SELECT user_id, password_hash, identity FROM users WHERE email = ?", (normalize_email(email),)
     ).fetchone()
     # Unknown email: check against a dummy hash anyway so it takes as long as a real check
     if row is None:
         verify_password(password, _dummy_hash())
         raise AccountError(SIGN_IN_FAILED)
     # Wrong password
-    user_id, stored_hash = row
+    user_id, stored_hash, identity = row
     if not verify_password(password, stored_hash):
         raise AccountError(SIGN_IN_FAILED)
     # Correct: record the sign-in time and return the user
     with conn:
-        conn.execute("UPDATE users SET last_login_at = ? WHERE user_id = ?", (_now(), user_id))
-    return get_user(conn, user_id)
+        updated = conn.execute(
+            "UPDATE users SET last_login_at = ? WHERE user_id = ? AND identity = ?"
+            " AND password_hash = ? RETURNING " + _USER_COLUMNS,
+            (_now(), user_id, identity, stored_hash),
+        ).fetchone()
+    if updated is None:
+        raise AccountError(SIGN_IN_FAILED)
+    return User(*updated)
 
 
 # Made on first use, then reused for every unknown-email sign-in
