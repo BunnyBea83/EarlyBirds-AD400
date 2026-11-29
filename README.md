@@ -138,7 +138,7 @@ locally, so each person's accounts live in their own database file,
 job data never removes accounts, and it's ignored by Git. It's created automatically
 the first time someone creates an account or runs one of the account scripts.
 
-Add the shared test users once, so everyone has the same logins:
+Add the shared test users once, so everyone has the same logins and sample profiles:
 
 ```bash
 python scripts/setup_accounts.py --seed
@@ -149,6 +149,10 @@ python scripts/setup_accounts.py --seed
 | Test User | `test@birdseye.dev` | `birdseye123` | user |
 | Second Tester | `test2@birdseye.dev` | `birdseye123` | user |
 | Admin User | `admin@birdseye.dev` | `birdseye123` | admin |
+
+Each test user also gets a sample profile (location, role_title, a few skills and one
+job), saved in the same accounts file. Running `--seed` again never overwrites or
+duplicates a profile that already exists. Deleting a user deletes their profile too.
 
 These are test passwords only. To sign in or make your own account, open **Sign in
 or create an account (optional)** in the dashboard sidebar. Once signed in, the
@@ -203,7 +207,7 @@ storage, and batch processing. Running it as `python -m pytest`, rather than pla
 │   ├── download_data.py         Download the dataset from Kaggle
 │   ├── clean_data.py            Run the cleaning steps in order
 │   ├── cleaning_functions.py    How each cleaning step works
-│   ├── setup_accounts.py        Create the accounts database and test users
+│   ├── setup_accounts.py        Create the accounts database, test users and sample profiles
 │   └── manage_accounts.py       List users, reset passwords, delete users
 ├── tests/                       Automated tests (run with python -m pytest)
 ├── docs/
@@ -240,5 +244,3 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for branch naming, Jira references, and
 - **Tests:** pytest
 
 Exact versions are pinned in `requirements.txt`.
-
-
