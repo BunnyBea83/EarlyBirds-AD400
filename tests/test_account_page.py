@@ -11,7 +11,7 @@ from birdseye.auth_view import USER_KEY
 
 def _account_app():
     """A tiny app with just the Account page."""
-    from birdseye.account_view import render_account_page
+    from birdseye.account_page import render_account_page
 
     render_account_page()
 
