@@ -1,0 +1,226 @@
+"""The Account page: viewing and editing your own profile. Skipped if Streamlit's test runner is unavailable."""
+
+from contextlib import closing
+from datetime import date
+
+import pytest
+
+from birdseye import accounts, profiles
+from birdseye.auth_view import USER_KEY
+
+
+def _account_app():
+    """A tiny app with just the Account page."""
+    from birdseye.account_view import render_account_page
+
+    render_account_page()
+
+
+@pytest.fixture
+def accounts_db(tmp_path, monkeypatch):
+    """Point the app at a temporary accounts file and use fast hashing."""
+    db_path = tmp_path / "accounts.db"
+    monkeypatch.setenv("BIRDSEYE_ACCOUNTS_DB", str(db_path))
+    monkeypatch.setattr(accounts, "SCRYPT_N", 2**10)
+    return db_path
+
+
+@pytest.fixture
+def john(accounts_db):
+    """John Snow, with a profile: Seattle, Data Analyst, two skills and one current job."""
+    with closing(accounts.connect(accounts_db)) as conn:
+        user = accounts.create_user(conn, "John", "Snow", "john@example.com", "password1")
+        profiles.save_details(conn, user.user_id, location="Seattle, WA", target_role="Data Analyst")
+        profiles.set_skills(conn, user.user_id, ["Python", "SQL"])
+        profiles.add_experience(conn, user.user_id, title="Analyst", company="Acme", start_date="2024-06")
+    return user
+
+
+@pytest.fixture
+def app(john):
+    """The Account page, run with John signed in."""
+    pytest.importorskip("streamlit.testing.v1")
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_function(_account_app)
+    # Sign John in the way the sidebar does: his user ID in session state
+    app.session_state[USER_KEY] = john.user_id
+    return app.run()
+
+
+def _profile(accounts_db, user_id):
+    """The profile as saved in the accounts file."""
+    with closing(accounts.connect(accounts_db)) as conn:
+        return profiles.get_profile(conn, user_id)
+
+
+def _button(app, label):
+    """The first button with this label."""
+    return [b for b in app.button if b.label == label][0]
+
+
+def _markdown(app):
+    """All plain text on the page."""
+    return [m.value for m in app.markdown]
+
+# ---------------------------------------------------------------
+#     Viewing
+# ---------------------------------------------------------------
+
+def test_signed_out_visitors_are_asked_to_sign_in(accounts_db):
+    """Without a signed-in user, the page shows the sign-in forms and none of the account."""
+    pytest.importorskip("streamlit.testing.v1")
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_function(_account_app).run()
+    assert [i.value for i in app.info] == ["Sign in to see this page."]
+    assert [t.value for t in app.title] == []
+
+
+def test_page_shows_the_profile(app):
+    """Name, email, target role, location, skills, jobs and resume are all shown."""
+    assert not app.exception
+    text = _markdown(app)
+    assert "**Name:** John Snow" in text
+    assert "**Email:** john@example.com" in text
+    assert "**Target role:** Data Analyst" in text
+    assert "**Location:** Seattle, WA" in text
+    assert "**Skills:** Python, SQL" in text
+    assert "**Analyst**, Acme" in text
+    assert "Jun 2024 – present" in [c.value for c in app.caption]
+
+
+def test_no_resume_and_disabled_upload_button(app):
+    """Without a resume, the page says so, and Upload resume waits for the upload feature."""
+    assert "No resume uploaded" in [c.value for c in app.caption]
+    assert _button(app, "Upload resume").disabled
+
+
+def test_current_resume_is_shown(john, accounts_db, app):
+    """A current resume's name and upload date are shown."""
+    with closing(accounts.connect(accounts_db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO resumes(user_id, file_name, file_type, size_bytes, storage_path, uploaded_at, is_current)"
+            " VALUES (?, 'john_resume.pdf', 'pdf', 20480, 'x', '2026-11-28T10:00:00Z', 1)",
+            (john.user_id,),
+        )
+    app = app.run()
+    assert "**john_resume.pdf** · uploaded 2026-11-28 · 20 KB" in _markdown(app)
+
+
+def test_page_only_shows_the_signed_in_users_profile(john, accounts_db, app):
+    """Another user's profile never appears, whoever else has an account."""
+    with closing(accounts.connect(accounts_db)) as conn:
+        jane = accounts.create_user(conn, "Jane", "Doe", "jane@example.com", "password2")
+        profiles.save_details(conn, jane.user_id, location="Portland, OR", target_role="Registered Nurse")
+    app = app.run()
+    text = _markdown(app)
+    assert "**Location:** Seattle, WA" in text
+    assert not any("Portland" in line or "Registered Nurse" in line for line in text)
+
+# ---------------------------------------------------------------
+#     Editing the profile
+# ---------------------------------------------------------------
+
+def test_edit_and_save(app, john, accounts_db):
+    """Edit profile, change everything, Save: the changes are saved and shown."""
+    app = _button(app, "Edit profile").click().run()
+    # Name and email stay visible while editing
+    assert "**Name:** John Snow" in _markdown(app)
+    assert "**Email:** john@example.com" in _markdown(app)
+    # The form starts filled in with what's saved
+    assert app.text_input(key="edit-location").value == "Seattle, WA"
+    assert app.selectbox(key="edit-target-role").value == "Data Analyst"
+
+    app.text_input(key="edit-location").input("Portland, OR")
+    app.selectbox(key="edit-target-role").select("Data Engineer")
+    app.multiselect(key="edit-skills").set_value(["SQL", "Docker"])
+    app = _button(app, "Save").click().run()
+
+    assert [s.value for s in app.success] == ["Profile saved."]
+    saved = _profile(accounts_db, john.user_id)
+    assert (saved.location, saved.target_role, saved.skills) == ("Portland, OR", "Data Engineer", ["Docker", "SQL"])
+    # Back to the summary, showing the new values
+    assert "**Target role:** Data Engineer" in _markdown(app)
+
+
+def test_cancel_throws_changes_away(app, john, accounts_db):
+    """Edit, change things, Cancel: nothing is saved."""
+    app = _button(app, "Edit profile").click().run()
+    app.text_input(key="edit-location").input("Somewhere else")
+    app.selectbox(key="edit-target-role").select("Not set")
+    app = _button(app, "Cancel").click().run()
+
+    assert [s.value for s in app.success] == ["No changes saved."]
+    saved = _profile(accounts_db, john.user_id)
+    assert (saved.location, saved.target_role) == ("Seattle, WA", "Data Analyst")
+
+
+def test_edit_form_reopens_with_saved_values_after_cancel(app):
+    """After a cancelled edit, opening the form again shows the saved values, not the discarded ones."""
+    app = _button(app, "Edit profile").click().run()
+    app.text_input(key="edit-location").input("Somewhere else")
+    app = _button(app, "Cancel").click().run()
+    app = _button(app, "Edit profile").click().run()
+    assert app.text_input(key="edit-location").value == "Seattle, WA"
+
+
+def test_location_box_blocks_text_over_the_limit(app, john, accounts_db):
+    """The Location box won't take more than the length limit, so an overlong location is never saved.
+
+    (In a browser the box stops accepting typing at the limit. profiles.save_details also
+    checks the length, for code that saves without the page.)
+    """
+    app = _button(app, "Edit profile").click().run()
+    app.text_input(key="edit-location").input("x" * (profiles.MAX_TEXT_LENGTH + 50))
+    app = _button(app, "Save").click().run()
+    assert _profile(accounts_db, john.user_id).location == "Seattle, WA"
+
+
+# ---------------------------------------------------------------
+#     Work experience
+# ---------------------------------------------------------------
+
+def test_add_a_job(app, john, accounts_db):
+    """Adding a job saves it, shows a message, and empties the form."""
+    app.text_input(key="job-title-0").input("Data Engineer")
+    app.text_input(key="job-company-0").input("Contoso")
+    app.date_input(key="job-start-0").set_value(date(2022, 3, 15))
+    app.date_input(key="job-end-0").set_value(date(2024, 5, 1))
+    app = _button(app, "Add job").click().run()
+
+    assert [s.value for s in app.success] == ["Added Data Engineer, Contoso."]
+    jobs = [(j.title, j.start_date, j.end_date) for j in _profile(accounts_db, john.user_id).experience]
+    assert ("Data Engineer", "2022-03", "2024-05") in jobs
+    # A fresh, empty form
+    assert app.text_input(key="job-title-1").value == ""
+
+
+def test_current_job_has_no_end_month(app, john, accounts_db):
+    """Ticking "I currently work here" saves the job with no end month."""
+    app.text_input(key="job-title-0").input("Lead")
+    app.text_input(key="job-company-0").input("Fabrikam")
+    app.date_input(key="job-end-0").set_value(date(2024, 5, 1))
+    app.checkbox(key="job-current-0").check()
+    app = _button(app, "Add job").click().run()
+
+    lead = [j for j in _profile(accounts_db, john.user_id).experience if j.title == "Lead"][0]
+    assert lead.end_date is None
+
+
+def test_job_without_a_title_is_rejected(app, john, accounts_db):
+    """A job with no title shows an error, keeps what was typed, and saves nothing."""
+    app.text_input(key="job-company-0").input("Contoso")
+    app = _button(app, "Add job").click().run()
+
+    assert [e.value for e in app.error] == ["Job title is required."]
+    assert app.text_input(key="job-company-0").value == "Contoso"
+    assert len(_profile(accounts_db, john.user_id).experience) == 1
+
+
+def test_remove_a_job(app, john, accounts_db):
+    """Remove deletes the job and says so."""
+    app = _button(app, "Remove").click().run()
+    assert [s.value for s in app.success] == ["Removed Analyst, Acme."]
+    assert _profile(accounts_db, john.user_id).experience == []
+    assert "No jobs added yet." in [c.value for c in app.caption]

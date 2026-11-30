@@ -91,8 +91,12 @@ def require_login() -> User:
 #     Sidebar
 # ---------------------------------------------------------------
 
-def render_account_sidebar() -> User | None:
-    """Show who is signed in with a Sign out button, or the optional sign-in forms."""
+def render_account_sidebar(*, show_sign_in: bool = True) -> User | None:
+    """Show who is signed in with a Sign out button, or the optional sign-in forms.
+
+    Pass show_sign_in=False on pages that use require_login(): they already show the
+    sign-in forms in the page, so the sidebar leaves them out instead of showing them twice.
+    """
     user = current_user()
     with st.sidebar:
         # Show a message saved before the last rerun, then remove it so it appears once.
@@ -104,13 +108,13 @@ def render_account_sidebar() -> User | None:
             # Signed in: show their name and a Sign out button
             st.caption(f"Signed in as **{user.first_name} {user.last_name}** ({user.email})")
             st.button("Sign out", key="sign-out", on_click=sign_out)
-        else:
+            # Separate the account section from the dashboard options below it.
+            st.divider()
+        elif show_sign_in:
             # Signed out: the forms sit in an expander that starts closed, so it's easy to ignore.
             with st.expander("Sign in or create an account (optional)"):
                 render_account_forms(key="sidebar")
-
-        # Separate the account section from the dashboard options below it.
-        st.divider()
+            st.divider()
     return user
 
 
