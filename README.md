@@ -127,6 +127,13 @@ python scripts/build_role_profiles.py --db data/processed/birdseye.db
 ```
 
 Run it after every extract_skills.py run. The dashboard's "Role skill profile" and "How well do my skills match a role?" sections need it. Then run `streamlit run app.py` from the repository root. Set `BIRDSEYE_DB` to use another database path.
+
+### Course recommendations
+
+Choose a target role under **Role skill profile**, add your current skills under **Your skills**, and enter comma-separated **Learning interests** such as Analytics or Leadership. Results refresh when any of those inputs changes. The dashboard ranks courses by matching interests, target role, and skills you still need for that role. Profile selections last for the current browser session.
+
+The recommendations use a curated set of [LinkedIn Learning courses](https://www.linkedin.com/learning/search?entityType=COURSE). To expand coverage, add verified course listings and matching tags in `src/birdseye/course_catalog.py`. Use Birdseye skill names and role labels for matching. In synthetic demo mode, choose **Data Analyst**, select **Python**, and enter **Analytics** to try the feature without a database.
+
 Select **Use synthetic demo data** in the sidebar to try the dashboard without
 downloading data. See [skill counting rules](docs/skill_summary.md).
 

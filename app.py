@@ -9,6 +9,7 @@ import streamlit as st
 
 from birdseye.charts.heatmap import skill_heatmap
 from birdseye.charts.top_skills import top_skills_chart
+from birdseye.course_recommendations_view import render_course_recommendations
 from birdseye.role_profiles import MAX_PROFILE_SKILLS, MissingRoleProfiles, load_role_profile, profile_skills
 from birdseye.role_selector import ALL_POSTINGS, render_role_dropdown
 from birdseye.skill_input import render_skill_input
@@ -126,7 +127,9 @@ render_role_comparison(roles)
 
 
 if database is None:
-    st.caption("Skill selection uses the real database. Turn off the synthetic demo data to use it.")
+    st.subheader("Your skills")
+    demo_skills = sorted({row["skill"] for role in roles.values() for row in role["top_skills"]})
+    selected_skill_names = set(st.multiselect("Select sample skills", demo_skills, key="demo-skills"))
 else:
     try:
         with closing(sqlite3.connect(database)) as conn:
@@ -143,3 +146,6 @@ if demo:
     st.caption("Skill matching uses the real database. Turn off the synthetic demo data to use it.")
 else:
     render_skill_gap(target_role, profile, selected_skill_names)
+
+
+render_course_recommendations(selected_skill_names, target_role, profile)
