@@ -28,7 +28,7 @@ Skip the changelog for typo fixes, formatting or comment-only PRs.
 
 ### Added
 
-- TA4-9: Personalized LinkedIn Learning course recommendations based on skills, interests, and target role.
+- TA4-9: Personalized LinkedIn Learning course recommendations based on skills, interests, and target role. (#28)
 - TA4-81: Optional account creation (first and last name, email and password) from the dashboard sidebar. Accounts are stored locally with hashed passwords, with shared test users (`scripts/setup_accounts.py --seed`) and command-line admin tasks (`scripts/manage_accounts.py`).
 
 ### Changed
