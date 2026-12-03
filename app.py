@@ -16,6 +16,8 @@ from birdseye.skill_gap_view import render_skill_gap
 from birdseye.skill_ranking import combine_roles, load_top_skills
 from birdseye.skill_search import list_skills
 from birdseye.skill_summary import MissingSkillTables, load_summary, summarize
+from birdseye.skill_kind_summary import load_kind_summary
+from birdseye.skill_kind_view import HEADER as KIND_HEADER, render_kind_summary
 from birdseye.role_comparison_view import render_role_comparison
 from birdseye.auth_view import render_account_sidebar
 
@@ -88,6 +90,19 @@ st.caption(
     "job postings that mention the skill. A posting can mention several skills, so the "
     "percentages can add up to more than 100%."
 )
+
+# --- TA4-14: Most requested skills, tools and technologies (three tabs) ---
+if demo:
+    st.header(KIND_HEADER)
+    st.caption("Skill, tool and technology summaries use the real database. Turn off the synthetic demo data to use them.")
+else:
+    try:
+        render_kind_summary(load_kind_summary(database))
+    except MissingSkillTables as error:
+        st.error(f"{error} See the README for the extraction command.")
+    except sqlite3.Error as error:
+        st.error("Could not load the skill, tool and technology summaries from the database.")
+        st.code(str(error), language="text")
 
 # --- TA4-52: Role dropdown (shares its list and behavior with TA4-54) ---
 # --- TA4-51: The selected role's stored skill profile (up to 20 skills) ---
