@@ -5,8 +5,15 @@ from contextlib import closing
 
 import pytest
 
-from birdseye.skill_kinds import canonical_name
 from birdseye.skill_storage import initialize_storage, save_posting_skills
+from birdseye.skills_catalog import SKILLS
+
+_CANONICAL = {" ".join(term.casefold().split()): skill.name for skill in SKILLS for term in (skill.name, *skill.aliases)}
+
+
+def canonical_name(term):
+    """The catalog's canonical name for a name or alias, as extraction stores it."""
+    return _CANONICAL.get(" ".join(term.casefold().split()))
 
 SAMPLE = [
     (1, "Data Analyst", "Acme Corp", ["SQL", "Python", "Tableau", "AWS"]),

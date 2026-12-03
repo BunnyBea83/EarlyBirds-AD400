@@ -8,9 +8,16 @@ import pytest
 from birdseye.posting_comparison import (
     build_comparison, compare_postings, load_posting_skills, shared_rows, unique_rows,
 )
-from birdseye.skill_kinds import canonical_name
 from birdseye.skill_storage import initialize_storage, save_posting_skills
+from birdseye.skills_catalog import SKILLS
 from birdseye.skill_summary import MissingSkillTables
+
+_CANONICAL = {" ".join(term.casefold().split()): skill.name for skill in SKILLS for term in (skill.name, *skill.aliases)}
+
+
+def canonical_name(term):
+    """The catalog's canonical name for a name or alias, as extraction stores it."""
+    return _CANONICAL.get(" ".join(term.casefold().split()))
 
 # Skills as written; resolved to canonical names with the catalog's aliases, as extraction does.
 SAMPLE = [
