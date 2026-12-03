@@ -86,21 +86,22 @@ def test_a_posting_without_a_company_says_so(make_app):
 
 
 def test_at_most_five_postings_can_be_selected(make_app):
-    app = search(make_app(), "a")  # matches every posting that contains an "a"
-    for job_id in (1, 2, 3, 5, 6):
+    app = search(make_app(), "a")  # titles containing an "a": postings 1, 2, 4, 5, 6 and 7
+    assert sorted(item.key for item in app.button) == [f"add-{n}" for n in (1, 2, 4, 5, 6, 7)]
+    for job_id in (1, 2, 4, 5, 6):
         button(app, f"add-{job_id}").click()
         app.run()
-    assert app.session_state["test-returned"] == [1, 2, 3, 5, 6]
+    assert app.session_state["test-returned"] == [1, 2, 4, 5, 6]
     assert any("Remove one to add another" in caption.value for caption in app.caption)
     assert button(app, "add-7").disabled
 
 
 def test_removing_a_posting_makes_room_to_replace_it(make_app):
     app = search(make_app(), "a")
-    for job_id in (1, 2, 3, 5, 6):
+    for job_id in (1, 2, 4, 5, 6):
         button(app, f"add-{job_id}").click()
         app.run()
-    button(app, "remove-3").click()
+    button(app, "remove-4").click()
     app.run()
     assert app.session_state["test-returned"] == [1, 2, 5, 6]
     button(app, "add-7").click()
