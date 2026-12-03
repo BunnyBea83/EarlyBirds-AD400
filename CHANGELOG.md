@@ -29,6 +29,7 @@ Skip the changelog for typo fixes, formatting or comment-only PRs.
 ### Added
 
 - TA4-81: Optional account creation (first and last name, email and password) from the dashboard sidebar. Accounts are stored locally with hashed passwords, with shared test users (`scripts/setup_accounts.py --seed`) and command-line admin tasks (`scripts/manage_accounts.py`).
+- TA4-83/TA4-84: Search postings by title and company, pick two to five, and see each posting's title, company and skills, with the skills shared by two or more postings and the skills found in only one.
 
 ### Changed
 
