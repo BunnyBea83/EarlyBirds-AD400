@@ -298,6 +298,60 @@ def _dummy_hash() -> str:
     return _dummy
 
 # ---------------------------------------------------------------
+#     Account settings (the signed-in user changing their own account)
+# ---------------------------------------------------------------
+# Each one asks for the current password first, so someone using an unattended
+# signed-in tab can't take over or delete the account.
+
+WRONG_PASSWORD = "Current password is incorrect."
+
+
+def change_email(conn: sqlite3.Connection, user_id: int, current_password: str, new_email: str) -> User:
+    """Change the user's email after checking their current password. Returns the updated user."""
+    _check_current_password(conn, user_id, current_password)
+    new_email = validate_email(new_email)
+    # Same as now: nothing to change
+    if new_email == get_user(conn, user_id).email:
+        raise AccountError("That's already your email.")
+    # Taken by another account (any capitalization)
+    if get_user_by_email(conn, new_email) is not None:
+        raise AccountError("An account with that email already exists.")
+    try:
+        with conn:
+            conn.execute("UPDATE users SET email = ? WHERE user_id = ?", (new_email, user_id))
+    # Another account took the email at the same moment
+    except sqlite3.IntegrityError as error:
+        raise AccountError("An account with that email already exists.") from error
+    return get_user(conn, user_id)
+
+
+def change_password(conn: sqlite3.Connection, user_id: int, current_password: str, new_password: str) -> None:
+    """Change the user's password after checking their current one. The new one follows the sign-up rules."""
+    _check_current_password(conn, user_id, current_password)
+    if new_password == current_password:
+        raise AccountError("New password must be different from your current password.")
+    # set_password checks the password rules
+    set_password(conn, user_id, new_password)
+
+
+def delete_account(conn: sqlite3.Connection, user_id: int, password: str) -> None:
+    """Delete the user's own account after checking their password.
+
+    Their profile, skills, jobs and resumes are removed with it (ON DELETE CASCADE).
+    """
+    _check_current_password(conn, user_id, password)
+    delete_user(conn, user_id)
+
+
+def _check_current_password(conn: sqlite3.Connection, user_id: int, password: str) -> None:
+    """Raise AccountError(WRONG_PASSWORD) unless the password matches the user's stored hash."""
+    row = conn.execute("SELECT password_hash FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        raise AccountError("No account with that user ID.")
+    if not verify_password(password, row[0]):
+        raise AccountError(WRONG_PASSWORD)
+    
+# ---------------------------------------------------------------
 #     Admin
 # ---------------------------------------------------------------
 
