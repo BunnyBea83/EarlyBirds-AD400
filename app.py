@@ -42,7 +42,7 @@ def demo_summary():
 
 st.set_page_config(page_title="Birdseye View", layout="wide")
 st.title("Birdseye View")
-# Optional account creation sidebar
+# Optional sign-in and account creation sidebar
 render_account_sidebar()
 demo = st.sidebar.checkbox("Use synthetic demo data")
 database = None  # only set to a real path when not in demo mode
