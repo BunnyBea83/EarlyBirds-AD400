@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from birdseye import accounts
+from birdseye import accounts, profiles
 from birdseye.accounts import AccountError
 
 
@@ -290,3 +290,28 @@ def test_deleted_ids_are_never_reused(conn):
     # The next account gets a new, higher ID.
     new = accounts.create_user(conn, "Sam", "Lee", "sam@example.com", "password3")
     assert new.user_id > jane.user_id
+
+
+def test_legacy_db_upgrade_preserves_profiles_and_prevents_id_reuse(tmp_path, conn):
+    db_path = tmp_path / "accounts.db"
+    schema = conn.execute("SELECT sql FROM sqlite_schema WHERE name = 'users'").fetchone()[0]
+    legacy = sqlite3.connect(db_path)
+    try:
+        legacy.execute(schema.replace(" AUTOINCREMENT", ""))
+        profiles.initialize_profiles(legacy)
+        user = accounts.create_user(legacy, "Jane", "Doe", "jane@example.com", "password1")
+        profiles.add_skill(legacy, user.user_id, "Python")
+    finally:
+        legacy.close()
+
+    upgraded = accounts.connect(db_path)
+    try:
+        assert accounts.authenticate(upgraded, user.email, "password1").user_id == user.user_id
+        assert profiles.get_profile(upgraded, user.user_id).skills == ["Python"]
+        assert upgraded.execute("PRAGMA foreign_key_check").fetchall() == []
+        accounts.delete_user(upgraded, user.user_id)
+        assert upgraded.execute("SELECT count(*) FROM profile_skills").fetchone()[0] == 0
+        replacement = accounts.create_user(upgraded, "Sam", "Lee", "sam@example.com", "password2")
+        assert replacement.user_id > user.user_id
+    finally:
+        upgraded.close()

@@ -10,6 +10,7 @@ browser tab and can't be changed by the user. Reloading the tab signs the user o
 
 from contextlib import closing
 from pathlib import Path
+from secrets import token_hex
 
 import streamlit as st
 from streamlit.errors import StreamlitAPIException
@@ -17,7 +18,7 @@ from streamlit.errors import StreamlitAPIException
 from birdseye import accounts
 from birdseye.accounts import AccountError, User
 
-# Session state key holding the signed-in user's ID.
+# Session state key holding the account ID and a nonce for the current login.
 USER_KEY = "signed_in_user_id"
 # Session state key for a message to show after the page reruns.
 NOTICE_KEY = "account_notice"
@@ -65,16 +66,18 @@ _ENTER_HINT_HTML = f"""
 
 def current_user() -> User | None:
     """The signed-in user, or None. Signs out a user whose account has been deleted."""
-    user_id = st.session_state.get(USER_KEY)
+    session = st.session_state.get(USER_KEY)
     # Nobody signed in
-    if user_id is None:
+    if not isinstance(session, tuple) or len(session) != 2:
+        st.session_state.pop(USER_KEY, None)
         return None
     # Load the user fresh from the database
     with closing(accounts.connect()) as conn:
-        user = accounts.get_user(conn, user_id)
+        user = accounts.get_user(conn, session[0])
     # Account was deleted since signing in: sign them out
     if user is None:
         st.session_state.pop(USER_KEY, None)
+        return None
     return user
 
 
@@ -230,7 +233,7 @@ def render_sign_up_form(*, key: str) -> None:
 
 def _sign_in(user: User, message: str, *, form: str) -> None:
     """Remember the user, empty the form and redraw the page with a message."""
-    st.session_state[USER_KEY] = user.user_id
+    st.session_state[USER_KEY] = (user.user_id, token_hex(16))
     # Save the message to show after the rerun (anything shown now would disappear).
     st.session_state[NOTICE_KEY] = message
     # Mark the form to be emptied the next time it's drawn (see _empty_if_done).
