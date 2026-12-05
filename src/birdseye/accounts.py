@@ -14,6 +14,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from birdseye.profiles import initialize_profiles
 
 # Default accounts file, at the repository root's data/processed folder.
 DEFAULT_ACCOUNTS_DB = Path(__file__).resolve().parents[2] / "data/processed/accounts.db"
@@ -81,8 +82,8 @@ def connect(db_path: Path | str | None = None) -> sqlite3.Connection:
 
 
 def initialize_accounts(conn: sqlite3.Connection) -> None:
-    """Create the users table. Safe to run again on an existing database."""
-    # needed for future tables that link to users
+    """Create the users table and the profile tables linked to it. Safe to run again on an existing database."""
+    # needed for the profile tables that link to users
     conn.execute("PRAGMA foreign_keys = ON")
     # commits on success, undoes everything on an error
     with conn:
@@ -100,6 +101,8 @@ def initialize_accounts(conn: sqlite3.Connection) -> None:
                 last_login_at TEXT
             )
         """)
+    # Profile, skills, experience and resume tables (see profiles.py)
+    initialize_profiles(conn)
 
 # ---------------------------------------------------------------
 #    Validation and hashing
