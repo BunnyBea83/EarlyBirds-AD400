@@ -21,6 +21,35 @@ USER_KEY = "signed_in_user_id"
 # Session state key for a message to show after the page reruns.
 NOTICE_KEY = "account_notice"
 
+# Show Streamlit's "Press Enter to submit form" hint below a field, once typing pauses this long.
+HINT_DELAY_MS = 800
+
+# CSS moves the hint from inside the box (where it covers the text) to just below it, hidden.
+# The script shows it after a pause in typing and hides it again when typing resumes.
+# The window flag stops the listener being added again every time the page reruns.
+_ENTER_HINT_HTML = f"""
+<style id="birdseye-enter-hint">
+  /* This block draws nothing, so remove its empty slot (and the gap after it) from the layout */
+  [data-testid='stElementContainer']:has(#birdseye-enter-hint) {{ display: none; }}
+  [data-testid='stForm'] [data-testid='InputInstructions'] {{
+    top: 2px; bottom: auto; opacity: 0; transition: opacity 0.2s;
+  }}
+  [data-testid='stForm'] [data-typing-paused] [data-testid='InputInstructions'] {{ opacity: 1; }}
+</style>
+<script>
+  if (!window.birdseyeEnterHint) {{
+    window.birdseyeEnterHint = true;
+    const timers = new WeakMap();
+    document.addEventListener("input", (event) => {{
+      const field = event.target.closest?.("[data-testid='stForm'] [data-testid='stTextInput']");
+      if (!field) return;
+      field.removeAttribute("data-typing-paused");
+      clearTimeout(timers.get(field));
+      timers.set(field, setTimeout(() => field.setAttribute("data-typing-paused", ""), {HINT_DELAY_MS}));
+    }}, true);
+  }}
+</script>
+"""
 # ---------------------------------------------------------------
 #     Who is signed in
 # ---------------------------------------------------------------
@@ -90,9 +119,9 @@ def render_account_sidebar() -> User | None:
 
 def render_account_forms(*, key: str) -> None:
     """Sign in and Create account tabs. `key` keeps widget names unique where the forms appear twice."""
-    # Hide Streamlit's "Press Enter to submit form" hint, which overlaps typing in narrow boxes.
-    # Pressing Enter still submits.
-    st.html("<style>[data-testid='stForm'] [data-testid='InputInstructions'] {display: none;}</style>")
+    # Show the "Press Enter to submit form" hint below each field after a pause in typing.
+    # Pressing Enter submits either way. The script is our own fixed text, so it's safe to run.
+    st.html(_ENTER_HINT_HTML, unsafe_allow_javascript=True)
     sign_in_tab, sign_up_tab = st.tabs(["Sign in", "Create account"])
     with sign_in_tab:
         render_sign_in_form(key=key)

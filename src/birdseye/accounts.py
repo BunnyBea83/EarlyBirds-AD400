@@ -89,9 +89,10 @@ def initialize_accounts(conn: sqlite3.Connection) -> None:
     # commits on success, undoes everything on an error
     with conn:
         # COLLATE NOCASE makes the email UNIQUE check ignore case.
+        # AUTOINCREMENT means a deleted account's ID is never given to a new account.
         conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
-                user_id INTEGER PRIMARY KEY,
+                user_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 email TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 first_name TEXT NOT NULL,
                 last_name TEXT NOT NULL,

@@ -246,6 +246,18 @@ def test_deleted_account_is_signed_out(existing_user, app, accounts_db, replace_
     assert not app.exception
     assert _signed_in_as(app) is None
 
+
+def test_deleted_account_tab_never_becomes_a_new_account(existing_user, app, accounts_db):
+    """A tab signed in to a deleted account isn't signed in to an account created afterwards."""
+    app = _sign_in(app, "jane@example.com", "password1")
+    # Delete Jane, then create a new account (which could have reused her ID)
+    with closing(accounts.connect(accounts_db)) as conn:
+        accounts.delete_user(conn, existing_user.user_id)
+        accounts.create_user(conn, "Sam", "Lee", "sam@example.com", "password3")
+    # Jane's tab on its next page load: signed out, not signed in as Sam
+    app = app.run()
+    assert _signed_in_as(app) is None
+
 # ---------------------------------------------------------------
 #     Protected pages
 # ---------------------------------------------------------------
