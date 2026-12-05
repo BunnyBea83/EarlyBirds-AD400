@@ -31,6 +31,7 @@ Skip the changelog for typo fixes, formatting or comment-only PRs.
 - TA4-81: Optional account creation (first and last name, email and password) from the dashboard sidebar. Accounts are stored locally with hashed passwords, with shared test users (`scripts/setup_accounts.py --seed`) and command-line admin tasks (`scripts/manage_accounts.py`).(#24)
 - TA4-82: Sign in and sign out from the dashboard sidebar. Signing in is optional; the dashboard works the same without it. Creating an account signs you in, and pages can require a signed-in user with `require_login()`.(#25)
 - TA4-97: Accounts can store a profile: location, role_title, skills, work experience and resume records, all removed when the account is deleted. `scripts/setup_accounts.py --seed` gives each test user a sample profile.(#26)
+- TA4-98: Account page for signed-in users: see your profile, edit your target role, location and skills (Save or Cancel), add and remove jobs, and see your current resume.(#28)
 - TA4-12: Upload a PDF or text resume, review extracted skills and jobs, and save them to your profile.
 - TA4-83/TA4-84: Search postings by title and company, pick two to five, and see each posting's title, company and skills, with the skills shared by two or more postings and the skills found in only one.
 

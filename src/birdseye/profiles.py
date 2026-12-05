@@ -7,12 +7,25 @@ Skills are stored by name (e.g. "Python"), not by an ID from birdseye.db, so
 they survive rebuilding the job data.
 """
 
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from birdseye.roles import ROLE_RULES
+
 # Where a skill or experience entry came from: typed by the user, or taken from a resume.
 SOURCES = ("manual", "resume")
+# Roles a user can aim for: the app's standard roles (see roles.py).
+TARGET_ROLES = tuple(ROLE_RULES)
+# Longest location, skill, job title or company name allowed.
+MAX_TEXT_LENGTH = 100
+# A month written as "YYYY-MM", e.g. "2024-06"
+_MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+class ProfileError(ValueError):
+    """A profile change that can't be saved. The message is safe to show users."""
 
 
 @dataclass(frozen=True)
@@ -28,6 +41,16 @@ class Experience:
     end_date: str | None
     # "manual" or "resume"
     source: str
+
+@dataclass(frozen=True)
+class Resume:
+    """Details of an uploaded resume file (not the file itself)."""
+
+    resume_id: int
+    file_name: str
+    file_type: str
+    size_bytes: int
+    uploaded_at: str
 
 
 @dataclass(frozen=True)
@@ -142,6 +165,16 @@ def get_profile(conn: sqlite3.Connection, user_id: int) -> Profile:
     return Profile(user_id, location, target_role, skills, experience)
 
 
+def get_current_resume(conn: sqlite3.Connection, user_id: int) -> Resume | None:
+    """The user's current resume, or None if they haven't uploaded one."""
+    row = conn.execute(
+        "SELECT resume_id, file_name, file_type, size_bytes, uploaded_at FROM resumes"
+        " WHERE user_id = ? AND is_current = 1",
+        (user_id,),
+    ).fetchone()
+    return Resume(*row) if row else None
+
+
 def has_profile(conn: sqlite3.Connection, user_id: int) -> bool:
     """True if the user has saved any details, skills or experience."""
     # Look for a row for this user in any of the three tables
@@ -155,30 +188,65 @@ def has_profile(conn: sqlite3.Connection, user_id: int) -> bool:
 # ---------------------------------------------------------------
 #     Saving
 # ---------------------------------------------------------------
-# Input checks (lengths, required fields) are added with the account page.
+# Every function checks its input first and raises ProfileError with a message for the user.
 
 def save_details(conn: sqlite3.Connection, user_id: int, *, location: str, target_role: str) -> None:
-    """Save a user's location and target role, creating their details row if needed."""
+    """Save a user's location and target role, creating their details row if needed.
+
+    Location is optional. Target role must be one of TARGET_ROLES, or "" for none.
+    """
+    location = _clean_text(location, "Location", required=False)
+    target_role = target_role.strip()
+    if target_role and target_role not in TARGET_ROLES:
+        raise ProfileError("Choose a target role from the list.")
     with conn:
         # Insert, or update the existing row if the user already has one
         conn.execute(
             """INSERT INTO user_profiles(user_id, location, target_role, updated_at) VALUES (?, ?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET
                    location = excluded.location, target_role = excluded.target_role, updated_at = excluded.updated_at""",
-            (user_id, location.strip(), target_role.strip(), _now()),
+            (user_id, location, target_role, _now()),
         )
 
 
 def add_skill(conn: sqlite3.Connection, user_id: int, skill: str, *, source: str = "manual") -> bool:
     """Add a skill to a user's profile. Returns False if they already have it (any capitalization)."""
     _check_source(source)
+    skill = _clean_text(skill, "Skill")
     with conn:
         # INSERT OR IGNORE skips the row if the user already has this skill
         added = conn.execute(
             "INSERT OR IGNORE INTO profile_skills(user_id, skill, source, added_at) VALUES (?, ?, ?, ?)",
-            (user_id, skill.strip(), source, _now()),
+            (user_id, skill, source, _now()),
         ).rowcount
     return added == 1
+
+
+def set_skills(conn: sqlite3.Connection, user_id: int, skills: list[str]) -> None:
+    """Make the user's skills exactly this list, as one change.
+
+    Skills they already have keep where they came from (manual or resume); new ones are
+    saved as manual; ones not in the list are removed. Repeats (any capitalization) count once.
+    """
+    # Check every skill first, so a bad one means nothing changes
+    wanted: dict[str, str] = {}
+    for skill in skills:
+        skill = _clean_text(skill, "Skill")
+        wanted.setdefault(skill.casefold(), skill)
+
+    with conn:
+        # Remove skills that aren't in the new list
+        for (existing,) in conn.execute(
+            "SELECT skill FROM profile_skills WHERE user_id = ?", (user_id,)
+        ).fetchall():
+            if existing.casefold() not in wanted:
+                conn.execute("DELETE FROM profile_skills WHERE user_id = ? AND skill = ?", (user_id, existing))
+        # Add the new ones (INSERT OR IGNORE skips skills they already have)
+        for skill in wanted.values():
+            conn.execute(
+                "INSERT OR IGNORE INTO profile_skills(user_id, skill, source, added_at) VALUES (?, ?, 'manual', ?)",
+                (user_id, skill, _now()),
+            )
 
 
 def add_experience(
@@ -193,17 +261,53 @@ def add_experience(
 ) -> int:
     """Add a job to a user's work history and return its ID. Dates are "YYYY-MM"; no end date means current."""
     _check_source(source)
+    title = _clean_text(title, "Job title")
+    company = _clean_text(company, "Company")
+    start_date = _check_month(start_date, "Start month")
+    end_date = _check_month(end_date, "End month")
+    # Text dates in YYYY-MM form compare correctly
+    if start_date and end_date and end_date < start_date:
+        raise ProfileError("End month can't be before the start month.")
     with conn:
         cursor = conn.execute(
             "INSERT INTO profile_experience(user_id, title, company, start_date, end_date, source, added_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (user_id, title.strip(), company.strip(), start_date, end_date, source, _now()),
+            (user_id, title, company, start_date, end_date, source, _now()),
         )
     return cursor.lastrowid
+
+
+def remove_experience(conn: sqlite3.Connection, user_id: int, experience_id: int) -> bool:
+    """Remove one of the user's jobs. Returns False if it doesn't exist or belongs to someone else."""
+    with conn:
+        # Matching user_id too means a user can never remove another user's job
+        removed = conn.execute(
+            "DELETE FROM profile_experience WHERE experience_id = ? AND user_id = ?", (experience_id, user_id)
+        ).rowcount
+    return removed == 1
 
 # ---------------------------------------------------------------
 #     Helpers
 # ---------------------------------------------------------------
+
+def _clean_text(value: str, label: str, *, required: bool = True) -> str:
+    """Trim and collapse spaces, then check it's present (if required) and not too long."""
+    value = " ".join((value or "").split())
+    if required and not value:
+        raise ProfileError(f"{label} is required.")
+    if len(value) > MAX_TEXT_LENGTH:
+        raise ProfileError(f"{label} must be {MAX_TEXT_LENGTH} characters or fewer.")
+    return value
+
+
+def _check_month(value: str | None, label: str) -> str | None:
+    """Return a "YYYY-MM" month, or None if empty. Raise ProfileError for anything else."""
+    if not value:
+        return None
+    if not _MONTH_PATTERN.match(value):
+        raise ProfileError(f"{label} must be a month like 2024-06.")
+    return value
+
 
 def _check_source(source: str) -> None:
     """Raise ValueError unless source is "manual" or "resume"."""
