@@ -85,24 +85,47 @@ def initialize_accounts(conn: sqlite3.Connection) -> None:
     """Create the users table and the profile tables linked to it. Safe to run again on an existing database."""
     # needed for the profile tables that link to users
     conn.execute("PRAGMA foreign_keys = ON")
-    # commits on success, undoes everything on an error
-    with conn:
-        # COLLATE NOCASE makes the email UNIQUE check ignore case.
-        # AUTOINCREMENT means a deleted account's ID is never given to a new account.
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS users (
-                user_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                first_name TEXT NOT NULL,
-                last_name TEXT NOT NULL,
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
-                created_at TEXT NOT NULL,
-                last_login_at TEXT
-            )
-        """)
-    # Profile, skills, experience and resume tables (see profiles.py)
+    conn.execute(_CREATE_USERS.format(table="users"))
+    if not _uses_autoincrement(conn):
+        _upgrade_user_ids(conn)
     initialize_profiles(conn)
+
+
+_CREATE_USERS = """
+    CREATE TABLE IF NOT EXISTS {table} (
+        user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        first_name TEXT NOT NULL,
+        last_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+        created_at TEXT NOT NULL,
+        last_login_at TEXT
+    )
+"""
+
+
+def _uses_autoincrement(conn: sqlite3.Connection) -> bool:
+    schema = conn.execute("SELECT sql FROM sqlite_schema WHERE name = 'users'").fetchone()[0]
+    return "AUTOINCREMENT" in schema.upper()
+
+
+def _upgrade_user_ids(conn: sqlite3.Connection) -> None:
+    # Rebuild the legacy table without cascading deletes to its child tables.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if _uses_autoincrement(conn):
+                return
+            conn.execute(_CREATE_USERS.format(table="users_new"))
+            columns = _USER_COLUMNS + ", password_hash"
+            conn.execute(f"INSERT INTO users_new ({columns}) SELECT {columns} FROM users")
+            conn.execute("DROP TABLE users")
+            conn.execute("ALTER TABLE users_new RENAME TO users")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
 
 # ---------------------------------------------------------------
 #    Validation and hashing
@@ -164,13 +187,14 @@ def verify_password(password: str, stored_hash: str) -> bool:
         if scheme != "scrypt":
             return False
         # Hash the typed in password
+        expected_digest = _unb64(expected)
         digest = _scrypt(password, _unb64(salt), int(n), int(r), int(p))
     # Handle broken hashes
     # Can occur from a hash stored in an incorrect format, a bad setting, or a bad salt
     except (ValueError, TypeError):
         return False
     # compare_digest takes the same time however close the guess is.
-    return hmac.compare_digest(digest, _unb64(expected))
+    return hmac.compare_digest(digest, expected_digest)
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
@@ -212,17 +236,17 @@ def create_user(
     try:
         with conn:
             # Run the SQL call
-            cursor = conn.execute(
+            row = conn.execute(
                 # Add new user details into user table
                 "INSERT INTO users(email, first_name, last_name, password_hash, role, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?) RETURNING " + _USER_COLUMNS,
                 # These values replace '?'
                 (email, first_name, last_name, hash_password(password), role, _now()),
-            )
+            ).fetchone()
     # Two sign-ups with the same email at once
     except sqlite3.IntegrityError as error:
         raise AccountError("An account with that email already exists. Sign in instead.") from error
-    return get_user(conn, cursor.lastrowid)
+    return User(*row)
 
 
 def get_user(conn: sqlite3.Connection, user_id: int) -> User | None:
@@ -282,8 +306,14 @@ def authenticate(conn: sqlite3.Connection, email: str, password: str) -> User:
         raise AccountError(SIGN_IN_FAILED)
     # Correct: record the sign-in time and return the user
     with conn:
-        conn.execute("UPDATE users SET last_login_at = ? WHERE user_id = ?", (_now(), user_id))
-    return get_user(conn, user_id)
+        updated = conn.execute(
+            "UPDATE users SET last_login_at = ? WHERE user_id = ?"
+            " AND password_hash = ? RETURNING " + _USER_COLUMNS,
+            (_now(), user_id, stored_hash),
+        ).fetchone()
+    if updated is None:
+        raise AccountError(SIGN_IN_FAILED)
+    return User(*updated)
 
 
 # Made on first use, then reused for every unknown-email sign-in

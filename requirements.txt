@@ -11,6 +11,9 @@ pandas==3.1.1
 # Dashboard (Birdseye View)
 streamlit==1.67.0
 
+# Local extraction from text-based resume PDFs (TA4-87)
+pypdf==7.2.0
+
 # Interactive charts shown in the dashboard (TA4-15, TA4-62)
 plotly==7.1.0
 

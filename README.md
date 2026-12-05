@@ -173,6 +173,14 @@ python scripts/manage_accounts.py delete test@birdseye.dev
 
 Set `BIRDSEYE_ACCOUNTS_DB` to use another accounts file.
 
+### Resume upload
+
+Sign in, then open **Resume Upload** from the sidebar. Upload a text-based PDF
+(up to 20 pages) or UTF-8 text file, up to 5 MB. Review, edit, or remove suggested
+skills and jobs before selecting **Save to profile**. Canceling leaves the profile
+untouched. Imports preserve existing profile entries and save the original resume
+in the local accounts database. Scanned PDFs need a text export first.
+
 ## Run the tests
 
 From the repository root, with the virtual environment active:
