@@ -30,6 +30,9 @@ Skip the changelog for typo fixes, formatting or comment-only PRs.
 
 - TA4-9: Personalized LinkedIn Learning course recommendations based on skills, interests, and target role. (#28)
 - TA4-81: Optional account creation (first and last name, email and password) from the dashboard sidebar. Accounts are stored locally with hashed passwords, with shared test users (`scripts/setup_accounts.py --seed`) and command-line admin tasks (`scripts/manage_accounts.py`).
+- TA4-81: Optional account creation (first and last name, email and password) from the dashboard sidebar. Accounts are stored locally with hashed passwords, with shared test users (`scripts/setup_accounts.py --seed`) and command-line admin tasks (`scripts/manage_accounts.py`).(#24)
+- TA4-82: Sign in and sign out from the dashboard sidebar. Signing in is optional; the dashboard works the same without it. Creating an account signs you in, and pages can require a signed-in user with `require_login()`.(#25)
+- TA4-83/TA4-84: Search postings by title and company, pick two to five, and see each posting's title, company and skills, with the skills shared by two or more postings and the skills found in only one.
 
 ### Changed
 
@@ -55,7 +58,7 @@ AT SPRINT END (PM)
 
 ### Added
 
-- TA4-48/TA4-50: Added “How well do my skills match a role?”: pick a role and your skills to see how many of the role’s top skills you have (“7 out of 20”), with the skills you have and the ones you’re missing listed by demand. 
+- TA4-48/TA4-50: Added “How well do my skills match a role?”: pick a role and your skills to see how many of the role’s top skills you have (“7 out of 20”), with the skills you have and the ones you’re missing listed by demand.
 - TA4-41: Added a skill picker: alphabetical, duplicate-free skill list with live, synonym-aware search multi-select with per-skill removal.
 - TA4-52: The dashboard now has a role dropdown: choose one role from the full list, and picking another replaces it.
 - TA4-54: The dashboard now shows the 15 most requested skills across all postings, with each skill’s share of postings, and lets you filter the list by role.

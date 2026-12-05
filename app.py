@@ -17,6 +17,10 @@ from birdseye.skill_gap_view import render_skill_gap
 from birdseye.skill_ranking import combine_roles, load_top_skills
 from birdseye.skill_search import list_skills
 from birdseye.skill_summary import MissingSkillTables, load_summary, summarize
+from birdseye.posting_picker_view import HEADER as POSTING_HEADER, render_posting_picker
+from birdseye.posting_comparison_view import render_posting_comparison
+from birdseye.posting_picker_view import HEADER as POSTING_HEADER, render_posting_picker
+from birdseye.skill_summary import MissingSkillTables
 from birdseye.role_comparison_view import render_role_comparison
 from birdseye.auth_view import render_account_sidebar
 
@@ -39,7 +43,7 @@ def demo_summary():
 
 st.set_page_config(page_title="Birdseye View", layout="wide")
 st.title("Birdseye View")
-# Optional account creation sidebar
+# Optional sign-in and account creation sidebar
 render_account_sidebar()
 demo = st.sidebar.checkbox("Use synthetic demo data")
 database = None  # only set to a real path when not in demo mode
@@ -113,12 +117,14 @@ else:
             key="role-profile",
         )
 
-# --- TA4-41: Skill input (the person's own skills) ---
-selected_skill_names = set()  # skill names the person picked; empty until they pick some
 # --- TA4-67: Compare skill demand across roles in a heatmap ---
 st.header("Compare skill demand across roles")
 with st.container(horizontal=True):
     st.plotly_chart(skill_heatmap(roles), width="content", key="skill-heatmap")
+
+# --- TA4-41: Skill input (the person's own skills) ---
+selected_skill_names = set()  # skill names the person picked; empty until they pick some
+
 
 # --- TA4-59: Compare two roles side by side (TA4-60 dropdowns, TA4-61 grouping) ---
 st.header("Compare two roles")
@@ -147,5 +153,18 @@ if demo:
 else:
     render_skill_gap(target_role, profile, selected_skill_names)
 
-
-render_course_recommendations(selected_skill_names, target_role, profile)
+# --- TA4-83 / TA4-84: Search postings, choose two to five, and compare their skills ---
+if demo:
+    st.header(POSTING_HEADER)
+    st.caption("Posting search uses the real database. Turn off the synthetic demo data to use it.")
+else:
+    try:
+        with closing(sqlite3.connect(database)) as conn:
+            selected_postings = render_posting_picker(conn)
+            render_posting_comparison(conn, selected_postings)
+    except MissingSkillTables as error:
+        st.error(f"{error} See the README for the extraction command.")
+    except sqlite3.Error as error:
+        st.error("Could not search or compare the postings in the database.")
+        st.code(str(error), language="text")
+ 

@@ -157,9 +157,14 @@ python scripts/setup_accounts.py --seed
 | Second Tester | `test2@birdseye.dev` | `birdseye123` | user |
 | Admin User | `admin@birdseye.dev` | `birdseye123` | admin |
 
-These are test passwords only. To make your own account, open **Create an account
-(optional)** in the dashboard sidebar. Passwords are stored only as salted scrypt
-hashes, never as plain text.
+These are test passwords only. To sign in or make your own account, open **Sign in
+or create an account (optional)** in the dashboard sidebar. Once signed in, the
+sidebar shows your name and a **Sign out** button. Reloading the browser tab also
+signs you out. Passwords are stored only as salted scrypt hashes, never as plain text.
+
+To make a page that only signed-in users can see, call `require_login()` from
+`birdseye.auth_view` at the top of it. It returns the signed-in user, or shows the
+sign-in forms and stops the page.
 
 Admin tasks, from the command line:
 
