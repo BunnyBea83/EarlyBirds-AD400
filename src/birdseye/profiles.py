@@ -120,6 +120,14 @@ def initialize_profiles(conn: sqlite3.Connection) -> None:
                 is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1))
             )
         """)
+        # Store the original bytes separately from the resume metadata.
+        # The resume row owns the bytes, so account deletion cascades to both.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS resume_contents (
+                resume_id INTEGER PRIMARY KEY REFERENCES resumes(resume_id) ON DELETE CASCADE,
+                content BLOB NOT NULL
+            )
+        """)
         # A user can have at most one current resume
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS one_current_resume ON resumes(user_id) WHERE is_current = 1"
