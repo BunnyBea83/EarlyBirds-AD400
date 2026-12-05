@@ -70,7 +70,7 @@ def save_resume(
         # and ensure the signed-in account still owns the profile.
         conn.execute("BEGIN IMMEDIATE")
         owner = conn.execute(
-            "SELECT 1 FROM users WHERE user_id = ? AND identity = ?", (user_id, user.identity)
+            "SELECT 1 FROM users WHERE user_id = ?", (user_id,)
         ).fetchone()
         if owner is None:
             raise ResumeError("Your session has expired. Sign in and upload your resume again.")
@@ -115,14 +115,6 @@ def save_resume(
             job_keys.add(key)
             jobs_added += 1
 
-        # Store uploaded bytes in the same transaction as the profile updates.
-        # The resume row owns the bytes, so account deletion cascades to both.
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS resume_contents (
-                resume_id INTEGER PRIMARY KEY REFERENCES resumes(resume_id) ON DELETE CASCADE,
-                content BLOB NOT NULL
-            )
-        """)
         existing_resume = conn.execute(
             "SELECT r.resume_id FROM resumes r JOIN resume_contents c USING (resume_id)"
             " WHERE r.user_id = ? AND c.content = ?",

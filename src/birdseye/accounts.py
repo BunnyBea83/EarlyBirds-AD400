@@ -59,7 +59,6 @@ class User:
     created_at: str
     # None until the user first signs in
     last_login_at: str | None
-    identity: str
 
 # ---------------------------------------------------------------
 #     Database
@@ -86,31 +85,47 @@ def initialize_accounts(conn: sqlite3.Connection) -> None:
     """Create the users table and the profile tables linked to it. Safe to run again on an existing database."""
     # needed for the profile tables that link to users
     conn.execute("PRAGMA foreign_keys = ON")
-    # commits on success, undoes everything on an error
-    with conn:
-        # COLLATE NOCASE makes the email UNIQUE check ignore case.
-        # AUTOINCREMENT means a deleted account's ID is never given to a new account.
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS users (
-                user_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                first_name TEXT NOT NULL,
-                last_name TEXT NOT NULL,
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
-                created_at TEXT NOT NULL,
-                last_login_at TEXT,
-                identity TEXT NOT NULL DEFAULT ''
-            )
-        """)
-    if not any(row[1] == "identity" for row in conn.execute("PRAGMA table_info(users)")):
+    conn.execute(_CREATE_USERS.format(table="users"))
+    if not _uses_autoincrement(conn):
+        _upgrade_user_ids(conn)
+    initialize_profiles(conn)
+
+
+_CREATE_USERS = """
+    CREATE TABLE IF NOT EXISTS {table} (
+        user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        first_name TEXT NOT NULL,
+        last_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+        created_at TEXT NOT NULL,
+        last_login_at TEXT
+    )
+"""
+
+
+def _uses_autoincrement(conn: sqlite3.Connection) -> bool:
+    schema = conn.execute("SELECT sql FROM sqlite_schema WHERE name = 'users'").fetchone()[0]
+    return "AUTOINCREMENT" in schema.upper()
+
+
+def _upgrade_user_ids(conn: sqlite3.Connection) -> None:
+    # Rebuild the legacy table without cascading deletes to its child tables.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            if not any(row[1] == "identity" for row in conn.execute("PRAGMA table_info(users)")):
-                conn.execute("ALTER TABLE users ADD COLUMN identity TEXT NOT NULL DEFAULT ''")
-                conn.execute("UPDATE users SET identity = lower(hex(randomblob(16)))")
-    # Profile, skills, experience and resume tables (see profiles.py)
-    initialize_profiles(conn)
+            if _uses_autoincrement(conn):
+                return
+            conn.execute(_CREATE_USERS.format(table="users_new"))
+            columns = _USER_COLUMNS + ", password_hash"
+            conn.execute(f"INSERT INTO users_new ({columns}) SELECT {columns} FROM users")
+            conn.execute("DROP TABLE users")
+            conn.execute("ALTER TABLE users_new RENAME TO users")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
 
 # ---------------------------------------------------------------
 #    Validation and hashing
@@ -202,7 +217,7 @@ def _unb64(text: str) -> bytes:
 # Queries use ? placeholders, which prevents SQL injection.
 
 # Columns that make up a User, in the same order as its fields.
-_USER_COLUMNS = "user_id, email, first_name, last_name, role, created_at, last_login_at, identity"
+_USER_COLUMNS = "user_id, email, first_name, last_name, role, created_at, last_login_at"
 
 def create_user(
     conn: sqlite3.Connection, first_name: str, last_name: str, email: str, password: str, *, role: str = "user"
@@ -223,10 +238,10 @@ def create_user(
             # Run the SQL call
             row = conn.execute(
                 # Add new user details into user table
-                "INSERT INTO users(email, first_name, last_name, password_hash, role, created_at, identity)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING " + _USER_COLUMNS,
+                "INSERT INTO users(email, first_name, last_name, password_hash, role, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?) RETURNING " + _USER_COLUMNS,
                 # These values replace '?'
-                (email, first_name, last_name, hash_password(password), role, _now(), secrets.token_hex(16)),
+                (email, first_name, last_name, hash_password(password), role, _now()),
             ).fetchone()
     # Two sign-ups with the same email at once
     except sqlite3.IntegrityError as error:
@@ -279,22 +294,22 @@ def authenticate(conn: sqlite3.Connection, email: str, password: str) -> User:
     """
     # Find the account's ID and stored hash by email (any capitalization)
     row = conn.execute(
-        "SELECT user_id, password_hash, identity FROM users WHERE email = ?", (normalize_email(email),)
+        "SELECT user_id, password_hash FROM users WHERE email = ?", (normalize_email(email),)
     ).fetchone()
     # Unknown email: check against a dummy hash anyway so it takes as long as a real check
     if row is None:
         verify_password(password, _dummy_hash())
         raise AccountError(SIGN_IN_FAILED)
     # Wrong password
-    user_id, stored_hash, identity = row
+    user_id, stored_hash = row
     if not verify_password(password, stored_hash):
         raise AccountError(SIGN_IN_FAILED)
     # Correct: record the sign-in time and return the user
     with conn:
         updated = conn.execute(
-            "UPDATE users SET last_login_at = ? WHERE user_id = ? AND identity = ?"
+            "UPDATE users SET last_login_at = ? WHERE user_id = ?"
             " AND password_hash = ? RETURNING " + _USER_COLUMNS,
-            (_now(), user_id, identity, stored_hash),
+            (_now(), user_id, stored_hash),
         ).fetchone()
     if updated is None:
         raise AccountError(SIGN_IN_FAILED)
