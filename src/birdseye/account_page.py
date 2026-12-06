@@ -113,12 +113,14 @@ def render_edit_form(user: User, profile: profiles.Profile) -> None:
     if saved:
         try:
             with closing(accounts.connect()) as conn:
-                profiles.save_details(
-                    conn, user_id, location=location, target_role="" if target_role == NO_ROLE else target_role
+                # Details and skills are checked first and saved in one transaction,
+                # so a bad skill leaves the saved location and role unchanged too
+                profiles.save_profile(
+                    conn, user_id, location=location,
+                    target_role="" if target_role == NO_ROLE else target_role, skills=skills,
                 )
-                profiles.set_skills(conn, user_id, skills)
         except ProfileError as error:
-            # Bad input: show why and stay in the form
+            # Bad input: nothing was saved; show why and stay in the form
             st.error(str(error))
             return
         _stop_editing("Profile saved.")
