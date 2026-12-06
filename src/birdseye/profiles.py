@@ -190,32 +190,23 @@ def has_profile(conn: sqlite3.Connection, user_id: int) -> bool:
 # ---------------------------------------------------------------
 # Every function checks its input first and raises ProfileError with a message for the user.
 
-def save_profile(
-    conn: sqlite3.Connection, user_id: int, *, location: str, target_role: str, skills: list[str]
-) -> None:
-    """Save location, target role and skills together: either all of it is saved, or none of it.
-
-    Every value is checked before anything is written, and the writes share one transaction,
-    so a bad skill can't leave a half-saved profile behind (the location and role stay as they were).
-    """
-    # Check everything first: a ProfileError here means nothing has been written yet
-    location, target_role = _check_details(location, target_role)
-    wanted = _check_skills(skills)
-    # One transaction for both writes: commits at the end, undoes both on any error
-    with conn:
-        _write_details(conn, user_id, location, target_role)
-        _write_skills(conn, user_id, wanted)
-
-
 def save_details(conn: sqlite3.Connection, user_id: int, *, location: str, target_role: str) -> None:
     """Save a user's location and target role, creating their details row if needed.
 
     Location is optional. Target role must be one of TARGET_ROLES, or "" for none.
-    To save details and skills from one form, use save_profile so they succeed or fail together.
     """
-    location, target_role = _check_details(location, target_role)
+    location = _clean_text(location, "Location", required=False)
+    target_role = target_role.strip()
+    if target_role and target_role not in TARGET_ROLES:
+        raise ProfileError("Choose a target role from the list.")
     with conn:
-        _write_details(conn, user_id, location, target_role)
+        # Insert, or update the existing row if the user already has one
+        conn.execute(
+            """INSERT INTO user_profiles(user_id, location, target_role, updated_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET
+                   location = excluded.location, target_role = excluded.target_role, updated_at = excluded.updated_at""",
+            (user_id, location, target_role, _now()),
+        )
 
 
 def add_skill(conn: sqlite3.Connection, user_id: int, skill: str, *, source: str = "manual") -> bool:
@@ -238,9 +229,24 @@ def set_skills(conn: sqlite3.Connection, user_id: int, skills: list[str]) -> Non
     saved as manual; ones not in the list are removed. Repeats (any capitalization) count once.
     """
     # Check every skill first, so a bad one means nothing changes
-    wanted = _check_skills(skills)
+    wanted: dict[str, str] = {}
+    for skill in skills:
+        skill = _clean_text(skill, "Skill")
+        wanted.setdefault(skill.casefold(), skill)
+
     with conn:
-        _write_skills(conn, user_id, wanted)
+        # Remove skills that aren't in the new list
+        for (existing,) in conn.execute(
+            "SELECT skill FROM profile_skills WHERE user_id = ?", (user_id,)
+        ).fetchall():
+            if existing.casefold() not in wanted:
+                conn.execute("DELETE FROM profile_skills WHERE user_id = ? AND skill = ?", (user_id, existing))
+        # Add the new ones (INSERT OR IGNORE skips skills they already have)
+        for skill in wanted.values():
+            conn.execute(
+                "INSERT OR IGNORE INTO profile_skills(user_id, skill, source, added_at) VALUES (?, ?, 'manual', ?)",
+                (user_id, skill, _now()),
+            )
 
 
 def add_experience(
@@ -283,52 +289,6 @@ def remove_experience(conn: sqlite3.Connection, user_id: int, experience_id: int
 # ---------------------------------------------------------------
 #     Helpers
 # ---------------------------------------------------------------
-# The _check_ helpers only check input; the _write_ helpers only write and never commit,
-# so the caller's `with conn:` decides what is saved together.
-
-def _check_details(location: str, target_role: str) -> tuple[str, str]:
-    """Cleaned location and target role. Raise ProfileError if either is bad."""
-    location = _clean_text(location, "Location", required=False)
-    target_role = (target_role or "").strip()
-    if target_role and target_role not in TARGET_ROLES:
-        raise ProfileError("Choose a target role from the list.")
-    return location, target_role
-
-
-def _check_skills(skills: list[str]) -> dict[str, str]:
-    """Cleaned skills keyed by their casefolded name, so repeats count once. Raise ProfileError if any is bad."""
-    wanted: dict[str, str] = {}
-    for skill in skills:
-        skill = _clean_text(skill, "Skill")
-        wanted.setdefault(skill.casefold(), skill)
-    return wanted
-
-
-def _write_details(conn: sqlite3.Connection, user_id: int, location: str, target_role: str) -> None:
-    """Insert the user's details row, or update it if they already have one. Doesn't commit."""
-    conn.execute(
-        """INSERT INTO user_profiles(user_id, location, target_role, updated_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET
-               location = excluded.location, target_role = excluded.target_role, updated_at = excluded.updated_at""",
-        (user_id, location, target_role, _now()),
-    )
-
-
-def _write_skills(conn: sqlite3.Connection, user_id: int, wanted: dict[str, str]) -> None:
-    """Make the user's skills exactly `wanted` (from _check_skills). Doesn't commit."""
-    # Remove skills that aren't in the new list
-    for (existing,) in conn.execute(
-        "SELECT skill FROM profile_skills WHERE user_id = ?", (user_id,)
-    ).fetchall():
-        if existing.casefold() not in wanted:
-            conn.execute("DELETE FROM profile_skills WHERE user_id = ? AND skill = ?", (user_id, existing))
-    # Add the new ones (INSERT OR IGNORE skips skills they already have, keeping their source)
-    for skill in wanted.values():
-        conn.execute(
-            "INSERT OR IGNORE INTO profile_skills(user_id, skill, source, added_at) VALUES (?, ?, 'manual', ?)",
-            (user_id, skill, _now()),
-        )
-
 
 def _clean_text(value: str, label: str, *, required: bool = True) -> str:
     """Trim and collapse spaces, then check it's present (if required) and not too long."""

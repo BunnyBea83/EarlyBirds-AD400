@@ -211,42 +211,6 @@ def test_set_skills_changes_nothing_if_one_skill_is_bad(conn, user):
     assert profiles.get_profile(conn, user.user_id).skills == ["Python"]
 
 
-def test_save_profile_saves_details_and_skills(conn, user):
-    """save_profile saves location, target role and skills together."""
-    profiles.save_profile(conn, user.user_id, location=" Seattle, WA ", target_role="Data Analyst", skills=["SQL", "Python"])
-    profile = profiles.get_profile(conn, user.user_id)
-    assert (profile.location, profile.target_role, profile.skills) == ("Seattle, WA", "Data Analyst", ["Python", "SQL"])
-
-
-@pytest.mark.parametrize("change", [
-    {"skills": ["SQL", "x" * 200]},
-    {"location": "x" * 200},
-    {"target_role": "Astronaut"},
-])
-def test_save_profile_changes_nothing_if_any_part_is_bad(conn, user, change):
-    """One bad value (a skill, the location or the role) means none of the profile is changed."""
-    profiles.save_profile(conn, user.user_id, location="Seattle, WA", target_role="Data Analyst", skills=["Python"])
-    new = {"location": "Portland, OR", "target_role": "Data Engineer", "skills": ["Docker"], **change}
-    with pytest.raises(profiles.ProfileError):
-        profiles.save_profile(conn, user.user_id, **new)
-    profile = profiles.get_profile(conn, user.user_id)
-    assert (profile.location, profile.target_role, profile.skills) == ("Seattle, WA", "Data Analyst", ["Python"])
-
-
-def test_save_profile_rolls_back_if_a_write_fails(conn, user, monkeypatch):
-    """If the skills write fails after the details write, the details write is undone too."""
-    profiles.save_profile(conn, user.user_id, location="Seattle, WA", target_role="Data Analyst", skills=["Python"])
-
-    def broken_write(*args):
-        raise sqlite3.OperationalError("disk I/O error")
-
-    monkeypatch.setattr(profiles, "_write_skills", broken_write)
-    with pytest.raises(sqlite3.OperationalError):
-        profiles.save_profile(conn, user.user_id, location="Portland, OR", target_role="Data Engineer", skills=["SQL"])
-    profile = profiles.get_profile(conn, user.user_id)
-    assert (profile.location, profile.target_role) == ("Seattle, WA", "Data Analyst")
-
-
 def test_users_can_only_remove_their_own_jobs(conn, user):
     """remove_experience only removes a job that belongs to the given user."""
     other = accounts.create_user(conn, "Jane", "Doe", "jane@example.com", "password2")

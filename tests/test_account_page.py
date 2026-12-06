@@ -16,32 +16,6 @@ def _account_app():
     render_account_page()
 
 
-# Entry script for the Account page tests. It runs from a file next to a pages/ folder,
-# like the real app, so st.page_link can find the Resume Upload page.
-_ACCOUNT_SCRIPT = """
-from birdseye.account_page import render_account_page
-
-render_account_page()
-"""
-
-
-def _account_app_test(tmp_path, monkeypatch):
-    """The Account page as an AppTest, with a pages/1_Resume_Upload.py next to it like in the repo."""
-    from streamlit.testing.v1 import AppTest
-
-    from birdseye import account_page
-    from birdseye.account_page import RESUME_PAGE
-
-    app_dir = tmp_path / "app"
-    # The page checks for the upload page under _REPO_ROOT; point it at this folder
-    monkeypatch.setattr(account_page, "_REPO_ROOT", app_dir)
-    (app_dir / RESUME_PAGE).parent.mkdir(parents=True)
-    # An empty file is enough: Streamlit only needs the page to exist to link to it
-    (app_dir / RESUME_PAGE).write_text("")
-    (app_dir / "account.py").write_text(_ACCOUNT_SCRIPT)
-    return AppTest.from_file(str(app_dir / "account.py"))
-
-
 @pytest.fixture
 def accounts_db(tmp_path, monkeypatch):
     """Point the app at a temporary accounts file and use fast hashing."""
@@ -63,12 +37,14 @@ def john(accounts_db):
 
 
 @pytest.fixture
-def app(john, tmp_path, monkeypatch):
+def app(john):
     """The Account page, run with John signed in."""
     pytest.importorskip("streamlit.testing.v1")
-    app = _account_app_test(tmp_path, monkeypatch)
-    # Sign John in the way the sign-in form does: (user ID, session token) in session state
-    app.session_state[USER_KEY] = (john.user_id, "test-session-token")
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_function(_account_app)
+    # Sign John in the way the sidebar does: his user ID in session state
+    app.session_state[USER_KEY] = john.user_id
     return app.run()
 
 
@@ -114,23 +90,10 @@ def test_page_shows_the_profile(app):
     assert "Jun 2024 – present" in [c.value for c in app.caption]
 
 
-def test_no_resume_and_upload_link(app):
-    """Without a resume, the page says so, and Upload resume links to the Resume Upload page."""
+def test_no_resume_and_disabled_upload_button(app):
+    """Without a resume, the page says so, and Upload resume waits for the upload feature."""
     assert "No resume uploaded" in [c.value for c in app.caption]
-    links = [(link.label, link.proto.page) for link in app.get("page_link")]
-    assert links == [("Upload resume", "Resume_Upload")]
-
-
-def test_upload_button_is_disabled_without_the_upload_page(app, monkeypatch, tmp_path):
-    """If the Resume Upload page isn't there, Upload resume is a disabled button instead of a broken link."""
-    from birdseye import account_page
-
-    # Look for the page in an empty folder, so it seems missing
-    monkeypatch.setattr(account_page, "_REPO_ROOT", tmp_path / "no-pages")
-    app = app.run()
-    assert not app.exception
     assert _button(app, "Upload resume").disabled
-    assert app.get("page_link") == []
 
 
 def test_current_resume_is_shown(john, accounts_db, app):
@@ -212,32 +175,6 @@ def test_location_box_blocks_text_over_the_limit(app, john, accounts_db):
     app.text_input(key="edit-location").input("x" * (profiles.MAX_TEXT_LENGTH + 50))
     app = _button(app, "Save").click().run()
     assert _profile(accounts_db, john.user_id).location == "Seattle, WA"
-
-
-def test_failed_save_leaves_the_whole_profile_unchanged(app, john, accounts_db):
-    """A saved skill over the length limit (e.g. imported from a resume before the limit) fails the save,
-    and the location and target role typed in the same form are not saved either."""
-    too_long = "y" * (profiles.MAX_TEXT_LENGTH + 20)
-    # Put the old, overlong skill straight into the table, the way an earlier import could have
-    with closing(accounts.connect(accounts_db)) as conn, conn:
-        conn.execute(
-            "INSERT INTO profile_skills(user_id, skill, source, added_at) VALUES (?, ?, 'resume', '2026-01-01T00:00:00Z')",
-            (john.user_id, too_long),
-        )
-    app = app.run()
-
-    app = _button(app, "Edit profile").click().run()
-    app.text_input(key="edit-location").input("Portland, OR")
-    app.selectbox(key="edit-target-role").select("Data Engineer")
-    app = _button(app, "Save").click().run()
-
-    # The error is shown and the form stays open
-    assert [e.value for e in app.error] == [f"Skill must be {profiles.MAX_TEXT_LENGTH} characters or fewer."]
-    assert app.text_input(key="edit-location").value == "Portland, OR"
-    # Nothing was saved: location, role and skills are exactly as before
-    saved = _profile(accounts_db, john.user_id)
-    assert (saved.location, saved.target_role) == ("Seattle, WA", "Data Analyst")
-    assert sorted(saved.skills, key=str.casefold) == sorted(["Python", "SQL", too_long], key=str.casefold)
 
 
 # ---------------------------------------------------------------

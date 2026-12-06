@@ -115,14 +115,12 @@ def render_edit_form(user: User, profile: profiles.Profile) -> None:
     if saved:
         try:
             with closing(accounts.connect()) as conn:
-                # Details and skills are checked first and saved in one transaction,
-                # so a bad skill leaves the saved location and role unchanged too
-                profiles.save_profile(
-                    conn, user_id, location=location,
-                    target_role="" if target_role == NO_ROLE else target_role, skills=skills,
+                profiles.save_details(
+                    conn, user_id, location=location, target_role="" if target_role == NO_ROLE else target_role
                 )
+                profiles.set_skills(conn, user_id, skills)
         except ProfileError as error:
-            # Bad input: nothing was saved; show why and stay in the form
+            # Bad input: show why and stay in the form
             st.error(str(error))
             return
         _stop_editing("Profile saved.")
@@ -218,7 +216,7 @@ def render_manage_account_page() -> None:
     # Show the sign-in forms and stop here if nobody is signed in
     user = require_login()
 
-    st.title("Manage Account")
+    st.title("Manage account")
 
     # Show a message saved before the last rerun, then remove it so it appears once.
     notice = st.session_state.pop(NOTICE_KEY, None)
