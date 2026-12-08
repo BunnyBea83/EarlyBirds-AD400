@@ -7,7 +7,7 @@ confirm a merge of existing records. The caller owns the initialized connection.
 import sqlite3
 from contextlib import contextmanager
 
-from birdseye.skills_catalog import Skill
+from birdseye.skills_catalog import SKILLS, Skill
 
 _UNSET = object()
 
@@ -96,11 +96,20 @@ def consolidate_skills(
 
 
 def load_skills(conn: sqlite3.Connection) -> tuple[Skill, ...]:
-    """Retrieve the stored catalog, including reviewed additions and aliases."""
+    """Retrieve the stored catalog, including reviewed additions and aliases.
+
+    Exact-case aliases such as JS are stored in skill_aliases so the skill picker
+    can find them, but they must not become ordinary case-insensitive aliases here.
+    Their rule lives in the catalog, so they are taken out of the plain aliases and
+    attached as exact_aliases.
+    """
+    exact = {skill.name: skill.exact_aliases for skill in SKILLS}
     skills = []
     for skill_id, name, category in conn.execute("SELECT skill_id, name, category FROM skills ORDER BY skill_id"):
+        exact_aliases = exact.get(name, ())
+        exact_keys = {" ".join(term.casefold().split()) for term in exact_aliases}
         aliases = tuple(row[0] for row in conn.execute(
             "SELECT alias FROM skill_aliases WHERE skill_id = ? ORDER BY alias", (skill_id,)
-        ) if row[0] != name.casefold())
-        skills.append(Skill(name, aliases, category))
+        ) if row[0] != name.casefold() and row[0] not in exact_keys)
+        skills.append(Skill(name, aliases, category, exact_aliases))
     return tuple(skills)

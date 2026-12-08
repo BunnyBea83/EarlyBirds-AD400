@@ -60,7 +60,7 @@ def initialize_storage(conn: sqlite3.Connection, *, allow_missing_job_ids: bool 
                 (skill.name, skill.category),
             )
             skill_id = conn.execute("SELECT skill_id FROM skills WHERE name = ?", (skill.name,)).fetchone()[0]
-            for term in (skill.name, *skill.aliases):
+            for term in (skill.name, *skill.aliases, *skill.exact_aliases):
                 alias = " ".join(term.casefold().split())
                 existing = conn.execute("SELECT skill_id FROM skill_aliases WHERE alias = ?", (alias,)).fetchone()
                 if existing and existing[0] != skill_id:
