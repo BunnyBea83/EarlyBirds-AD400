@@ -18,7 +18,7 @@ def test_schema_seeds_unique_skills_aliases_and_optional_categories():
         assert conn.execute("SELECT * FROM skills ORDER BY skill_id").fetchall() == before
         assert len(before) == len(SKILLS)
         assert "category" in {row[1] for row in conn.execute("PRAGMA table_info(skills)")}
-        assert conn.execute("SELECT COUNT(*) FROM skill_aliases").fetchone()[0] == 59
+        assert conn.execute("SELECT COUNT(*) FROM skill_aliases").fetchone()[0] == 60
         with pytest.raises(sqlite3.IntegrityError):
             with conn:
                 conn.execute("INSERT INTO skills(name) VALUES ('PYTHON')")
