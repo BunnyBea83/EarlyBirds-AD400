@@ -287,3 +287,142 @@ def test_remove_a_job(app, john, accounts_db):
     assert [s.value for s in app.success] == ["Removed Analyst, Acme."]
     assert _profile(accounts_db, john.user_id).experience == []
     assert "No jobs added yet." in [c.value for c in app.caption]
+# ---------------------------------------------------------------
+#     Manage account page
+# ---------------------------------------------------------------
+
+def _manage_app():
+    """A tiny app with just the Manage account page."""
+    from birdseye.account_page import render_manage_account_page
+
+    render_manage_account_page()
+
+
+@pytest.fixture
+def manage_app(john):
+    """The Manage account page, run with John signed in."""
+    pytest.importorskip("streamlit.testing.v1")
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_function(_manage_app)
+    app.session_state[USER_KEY] = (john.user_id, "test-session-token")
+    return app.run()
+
+
+def test_manage_page_layout(manage_app):
+    """Manage account has Login & recovery (email, password) and Delete account sections."""
+    app = manage_app
+    assert not app.exception
+    assert [t.value for t in app.title] == ["Manage account"]
+    assert [h.value for h in app.header] == ["Login & recovery", "Delete account"]
+    assert [e.label for e in app.expander] == ["Change email", "Change password", "Delete account"]
+
+
+def test_manage_page_needs_sign_in(accounts_db):
+    """Signed out, Manage account asks to sign in and shows none of the settings."""
+    pytest.importorskip("streamlit.testing.v1")
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_function(_manage_app).run()
+    assert [i.value for i in app.info] == ["Sign in to see this page."]
+    assert [t.value for t in app.title] == []
+
+
+def test_profile_page_has_no_account_settings(app):
+    """The settings live on Manage account, not on Your profile."""
+    assert [t.value for t in app.title] == ["Your profile"]
+    assert "Delete account" not in [e.label for e in app.expander]
+
+
+# ---------------------------------------------------------------
+#     Manage account page: change email, change password, delete
+# ---------------------------------------------------------------
+
+def test_change_email_on_the_page(manage_app, john, accounts_db):
+    """Changing email with the right password saves it, shows it, and empties the form."""
+    app = manage_app
+    app.text_input(key="new-email-0").input("john.snow@example.com")
+    app.text_input(key="email-password-0").input("password1")
+    app = _button(app, "Change email").click().run()
+
+    assert [s.value for s in app.success] == ["Email changed to john.snow@example.com."]
+    assert "Current email: john.snow@example.com" in [c.value for c in app.caption]
+    # Fresh, empty form (the password isn't left in the box)
+    assert app.text_input(key="email-password-1").value == ""
+
+
+def test_change_email_with_wrong_password_on_the_page(manage_app, john, accounts_db):
+    """A wrong current password shows an error and keeps the email unchanged."""
+    app = manage_app
+    app.text_input(key="new-email-0").input("john.snow@example.com")
+    app.text_input(key="email-password-0").input("wrongpass9")
+    app = _button(app, "Change email").click().run()
+
+    assert [e.value for e in app.error] == [accounts.WRONG_PASSWORD]
+    with closing(accounts.connect(accounts_db)) as conn:
+        assert accounts.get_user(conn, john.user_id).email == "john@example.com"
+
+
+def test_change_password_on_the_page(manage_app, john, accounts_db):
+    """Changing the password with the right current one lets the new one sign in."""
+    app = manage_app
+    app.text_input(key="current-password-0").input("password1")
+    app.text_input(key="new-password-0").input("newpassword2")
+    app.text_input(key="confirm-password-0").input("newpassword2")
+    app = _button(app, "Change password").click().run()
+
+    assert [s.value for s in app.success] == ["Password changed."]
+    with closing(accounts.connect(accounts_db)) as conn:
+        assert accounts.authenticate(conn, "john@example.com", "newpassword2").user_id == john.user_id
+
+
+def test_change_password_mismatch_on_the_page(manage_app, john, accounts_db):
+    """Different new passwords in the two boxes show an error and change nothing."""
+    app = manage_app
+    app.text_input(key="current-password-0").input("password1")
+    app.text_input(key="new-password-0").input("newpassword2")
+    app.text_input(key="confirm-password-0").input("newpassword3")
+    app = _button(app, "Change password").click().run()
+
+    assert [e.value for e in app.error] == ["New passwords don't match."]
+    with closing(accounts.connect(accounts_db)) as conn:
+        assert accounts.authenticate(conn, "john@example.com", "password1").user_id == john.user_id
+
+
+def test_delete_needs_the_confirmation_tick(manage_app, john, accounts_db):
+    """Without the tick, nothing is deleted, even with the right password."""
+    app = manage_app
+    app.text_input(key="delete-password-0").input("password1")
+    app = _button(app, "Delete my account").click().run()
+
+    assert [e.value for e in app.error] == ["Tick the box to confirm you want to delete your account."]
+    with closing(accounts.connect(accounts_db)) as conn:
+        assert accounts.get_user(conn, john.user_id) is not None
+
+
+def test_delete_with_wrong_password_on_the_page(manage_app, john, accounts_db):
+    """With the tick but a wrong password, nothing is deleted."""
+    app = manage_app
+    app.text_input(key="delete-password-0").input("wrongpass9")
+    app.checkbox(key="delete-confirm-0").check()
+    app = _button(app, "Delete my account").click().run()
+
+    assert [e.value for e in app.error] == [accounts.WRONG_PASSWORD]
+    with closing(accounts.connect(accounts_db)) as conn:
+        assert accounts.get_user(conn, john.user_id) is not None
+
+
+def test_delete_account_on_the_page(manage_app, john, accounts_db):
+    """With the tick and the password, the account and profile are deleted and the user is signed out."""
+    app = manage_app
+    app.text_input(key="delete-password-0").input("password1")
+    app.checkbox(key="delete-confirm-0").check()
+    app = _button(app, "Delete my account").click().run()
+
+    # Signed out: the page now asks to sign in
+    assert USER_KEY not in app.session_state
+    assert [i.value for i in app.info] == ["Sign in to see this page."]
+    # Nothing left in the accounts file
+    with closing(accounts.connect(accounts_db)) as conn:
+        assert accounts.get_user(conn, john.user_id) is None
+        assert not profiles.has_profile(conn, john.user_id)

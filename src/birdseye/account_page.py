@@ -1,4 +1,4 @@
-"""Streamlit Account page: view and edit the signed-in user's profile.
+"""Streamlit profile pages: Your profile (view and edit) and Manage account (email, password, delete).
 
 Only signed-in users can see it (require_login). The user ID always comes from the
 session, never from the URL or a form, so users can only see and change their own profile.
@@ -11,8 +11,8 @@ from pathlib import Path
 
 import streamlit as st
 
-from birdseye import accounts, profiles
-from birdseye.accounts import User
+from birdseye import accounts, auth_view, profiles
+from birdseye.accounts import AccountError, User
 from birdseye.auth_view import require_login
 from birdseye.profiles import ProfileError
 from birdseye.skills_catalog import SKILLS
@@ -21,6 +21,8 @@ from birdseye.skills_catalog import SKILLS
 EDITING_KEY = "account_editing"
 NOTICE_KEY = "account_page_notice"
 JOB_FORM_KEY = "account_job_form_version"
+# Version number for the account settings forms; a new number after a change gives empty forms
+SETTINGS_FORM_KEY = "account_settings_form_version"
 
 # Resume upload page (TA4-12). The Upload resume button links to it once it exists.
 RESUME_PAGE = "pages/1_Resume_Upload.py"
@@ -43,7 +45,7 @@ def render_account_page() -> None:
         profile = profiles.get_profile(conn, user.user_id)
         resume = profiles.get_current_resume(conn, user.user_id)
 
-    st.title("Your account")
+    st.title("Your profile")
 
     # Show a message saved before the last rerun, then remove it so it appears once.
     notice = st.session_state.pop(NOTICE_KEY, None)
@@ -208,8 +210,119 @@ def render_resume(resume: profiles.Resume | None) -> None:
         st.button("Upload resume", disabled=True, help="Resume upload is coming soon.", key="upload-resume")
 
 # ---------------------------------------------------------------
+#     Manage account page: email, password, delete
+# ---------------------------------------------------------------
+
+def render_manage_account_page() -> None:
+    """The Manage account page: change email or password, or delete the account."""
+    # Show the sign-in forms and stop here if nobody is signed in
+    user = require_login()
+
+    st.title("Manage account")
+
+    # Show a message saved before the last rerun, then remove it so it appears once.
+    notice = st.session_state.pop(NOTICE_KEY, None)
+    if notice:
+        st.success(notice)
+
+    # A new version number after a successful change gives fresh, empty forms (no passwords left behind)
+    version = st.session_state.get(SETTINGS_FORM_KEY, 0)
+
+    # Sign-in details: each row opens its form
+    st.header("Login & recovery")
+    st.caption("Change the email and password you sign in with. Each change asks for your current password.")
+    # Each section has a fixed key, so it stays open when a message above it appears or disappears
+    with st.expander("Change email", key="manage-change-email"):
+        render_change_email_form(user, version)
+    with st.expander("Change password", key="manage-change-password"):
+        render_change_password_form(user, version)
+
+    # Kept apart from the everyday settings, so it isn't clicked by mistake
+    st.header("Delete account")
+    st.caption("Permanently remove your account and everything saved with it.")
+    with st.expander("Delete account", key="manage-delete-account"):
+        render_delete_account_form(user, version)
+
+
+def render_change_email_form(user: User, version: int) -> None:
+    """New email and current password. The new email can't already be used by another account."""
+    with st.form(f"change-email-{version}"):
+        st.caption(f"Current email: {user.email}")
+        new_email = st.text_input("New email", key=f"new-email-{version}")
+        password = st.text_input("Current password", type="password", key=f"email-password-{version}")
+        submitted = st.form_submit_button("Change email")
+    if not submitted:
+        return
+    try:
+        with closing(accounts.connect()) as conn:
+            updated = accounts.change_email(conn, user.user_id, password, new_email)
+    except AccountError as error:
+        # Wrong password, bad email or email taken: keep what they typed so they can fix it
+        st.error(str(error))
+        return
+    _settings_done(f"Email changed to {updated.email}.")
+
+
+def render_change_password_form(user: User, version: int) -> None:
+    """Current password, then the new password twice. The new one follows the sign-up rules."""
+    with st.form(f"change-password-{version}"):
+        current = st.text_input("Current password", type="password", key=f"current-password-{version}")
+        new = st.text_input("New password", type="password", key=f"new-password-{version}")
+        confirm = st.text_input("Confirm new password", type="password", key=f"confirm-password-{version}")
+        st.caption(accounts.PASSWORD_RULES)
+        submitted = st.form_submit_button("Change password")
+    if not submitted:
+        return
+    # Only the form has a confirm box, so it's checked here
+    if new != confirm:
+        st.error("New passwords don't match.")
+        return
+    try:
+        with closing(accounts.connect()) as conn:
+            accounts.change_password(conn, user.user_id, current, new)
+    except AccountError as error:
+        st.error(str(error))
+        return
+    _settings_done("Password changed.")
+
+
+def render_delete_account_form(user: User, version: int) -> None:
+    """Permanently delete the account after a confirmation tick and the password, then sign out."""
+    st.warning(
+        "This permanently deletes your account, profile, skills, work experience and resumes. "
+        "It can't be undone."
+    )
+    with st.form(f"delete-account-{version}"):
+        password = st.text_input("Password", type="password", key=f"delete-password-{version}")
+        confirmed = st.checkbox("I understand my account will be deleted permanently", key=f"delete-confirm-{version}")
+        submitted = st.form_submit_button("Delete my account", type="primary")
+    if not submitted:
+        return
+    # Both the tick and the password are needed, so it can't happen by one stray click
+    if not confirmed:
+        st.error("Tick the box to confirm you want to delete your account.")
+        return
+    try:
+        with closing(accounts.connect()) as conn:
+            accounts.delete_account(conn, user.user_id, password)
+    except AccountError as error:
+        st.error(str(error))
+        return
+    # Sign out and say why; the sidebar shows the message after the rerun
+    st.session_state.pop(auth_view.USER_KEY, None)
+    st.session_state[auth_view.NOTICE_KEY] = "Your account has been deleted."
+    st.rerun()
+
+# ---------------------------------------------------------------
 #     Helpers
 # ---------------------------------------------------------------
+
+def _settings_done(message: str) -> None:
+    """After a successful change: show a message, empty the settings forms and redraw the page."""
+    st.session_state[NOTICE_KEY] = message
+    st.session_state[SETTINGS_FORM_KEY] = st.session_state.get(SETTINGS_FORM_KEY, 0) + 1
+    st.rerun()
+
 
 def _start_editing() -> None:
     """Open the edit form with fresh fields filled from the saved profile."""
