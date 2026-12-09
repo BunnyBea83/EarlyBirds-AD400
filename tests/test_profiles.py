@@ -152,3 +152,118 @@ def test_deleting_a_user_deletes_their_profile(conn, user):
     assert [count(conn, table, user.user_id) for table in tables] == [0, 0, 0, 0]
     # Jane's are untouched
     assert [count(conn, table, other.user_id) for table in tables] == [1, 1, 1, 1]
+# ---------------------------------------------------------------
+#     Input checks
+# ---------------------------------------------------------------
+
+def test_target_role_must_be_a_standard_role(conn, user):
+    """Target role is one of the standard roles, or empty."""
+    profiles.save_details(conn, user.user_id, location="", target_role="")
+    with pytest.raises(profiles.ProfileError, match="target role"):
+        profiles.save_details(conn, user.user_id, location="", target_role="Astronaut")
+
+
+def test_text_fields_have_a_length_limit(conn, user):
+    """Location, skills, titles and companies can't be longer than the limit."""
+    too_long = "a" * (profiles.MAX_TEXT_LENGTH + 1)
+    with pytest.raises(profiles.ProfileError, match="characters or fewer"):
+        profiles.save_details(conn, user.user_id, location=too_long, target_role="")
+    with pytest.raises(profiles.ProfileError, match="characters or fewer"):
+        profiles.add_skill(conn, user.user_id, too_long)
+    with pytest.raises(profiles.ProfileError, match="characters or fewer"):
+        profiles.add_experience(conn, user.user_id, title=too_long, company="Acme")
+
+
+# Run once for each bad job: missing title, missing company, bad month, end before start
+@pytest.mark.parametrize("job, message", [
+    ({"title": " ", "company": "Acme"}, "Job title is required"),
+    ({"title": "Analyst", "company": ""}, "Company is required"),
+    ({"title": "Analyst", "company": "Acme", "start_date": "2024-13"}, "Start month must be a month"),
+    ({"title": "Analyst", "company": "Acme", "start_date": "2024-06", "end_date": "2023-01"}, "can't be before"),
+])
+def test_bad_jobs_are_rejected(conn, user, job, message):
+    """Jobs need a title and company, real months, and an end that isn't before the start."""
+    with pytest.raises(profiles.ProfileError, match=message):
+        profiles.add_experience(conn, user.user_id, **job)
+    assert profiles.get_profile(conn, user.user_id).experience == []
+
+# ---------------------------------------------------------------
+#     Editing skills and jobs
+# ---------------------------------------------------------------
+
+def test_set_skills_adds_removes_and_keeps_sources(conn, user):
+    """set_skills makes the list exact, keeps where existing skills came from, and ignores repeats."""
+    profiles.add_skill(conn, user.user_id, "Python", source="resume")
+    profiles.add_skill(conn, user.user_id, "Excel")
+
+    # Keep Python (any capitalization), drop Excel, add SQL twice
+    profiles.set_skills(conn, user.user_id, ["python", "SQL", "sql"])
+
+    rows = dict(conn.execute("SELECT skill, source FROM profile_skills WHERE user_id = ?", (user.user_id,)))
+    assert rows == {"Python": "resume", "SQL": "manual"}
+
+
+def test_set_skills_changes_nothing_if_one_skill_is_bad(conn, user):
+    """A bad skill in the list means none of the list is saved."""
+    profiles.add_skill(conn, user.user_id, "Python")
+    with pytest.raises(profiles.ProfileError):
+        profiles.set_skills(conn, user.user_id, ["SQL", "x" * 200])
+    assert profiles.get_profile(conn, user.user_id).skills == ["Python"]
+
+
+def test_save_profile_saves_details_and_skills(conn, user):
+    """save_profile saves location, target role and skills together."""
+    profiles.save_profile(conn, user.user_id, location=" Seattle, WA ", target_role="Data Analyst", skills=["SQL", "Python"])
+    profile = profiles.get_profile(conn, user.user_id)
+    assert (profile.location, profile.target_role, profile.skills) == ("Seattle, WA", "Data Analyst", ["Python", "SQL"])
+
+
+@pytest.mark.parametrize("change", [
+    {"skills": ["SQL", "x" * 200]},
+    {"location": "x" * 200},
+    {"target_role": "Astronaut"},
+])
+def test_save_profile_changes_nothing_if_any_part_is_bad(conn, user, change):
+    """One bad value (a skill, the location or the role) means none of the profile is changed."""
+    profiles.save_profile(conn, user.user_id, location="Seattle, WA", target_role="Data Analyst", skills=["Python"])
+    new = {"location": "Portland, OR", "target_role": "Data Engineer", "skills": ["Docker"], **change}
+    with pytest.raises(profiles.ProfileError):
+        profiles.save_profile(conn, user.user_id, **new)
+    profile = profiles.get_profile(conn, user.user_id)
+    assert (profile.location, profile.target_role, profile.skills) == ("Seattle, WA", "Data Analyst", ["Python"])
+
+
+def test_save_profile_rolls_back_if_a_write_fails(conn, user, monkeypatch):
+    """If the skills write fails after the details write, the details write is undone too."""
+    profiles.save_profile(conn, user.user_id, location="Seattle, WA", target_role="Data Analyst", skills=["Python"])
+
+    def broken_write(*args):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(profiles, "_write_skills", broken_write)
+    with pytest.raises(sqlite3.OperationalError):
+        profiles.save_profile(conn, user.user_id, location="Portland, OR", target_role="Data Engineer", skills=["SQL"])
+    profile = profiles.get_profile(conn, user.user_id)
+    assert (profile.location, profile.target_role) == ("Seattle, WA", "Data Analyst")
+
+
+def test_users_can_only_remove_their_own_jobs(conn, user):
+    """remove_experience only removes a job that belongs to the given user."""
+    other = accounts.create_user(conn, "Jane", "Doe", "jane@example.com", "password2")
+    janes_job = profiles.add_experience(conn, other.user_id, title="Nurse", company="Hospital")
+
+    # John can't remove Jane's job
+    assert profiles.remove_experience(conn, user.user_id, janes_job) is False
+    assert len(profiles.get_profile(conn, other.user_id).experience) == 1
+
+    # Jane can
+    assert profiles.remove_experience(conn, other.user_id, janes_job) is True
+    assert profiles.get_profile(conn, other.user_id).experience == []
+
+
+def test_current_resume(conn, user):
+    """get_current_resume returns the current resume's details, or None."""
+    assert profiles.get_current_resume(conn, user.user_id) is None
+    add_resume(conn, user.user_id, "old.pdf", current=False)
+    add_resume(conn, user.user_id, "new.pdf", current=True)
+    assert profiles.get_current_resume(conn, user.user_id).file_name == "new.pdf"

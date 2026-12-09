@@ -9,7 +9,7 @@ import pyarrow as pa
 import streamlit as st
 
 from birdseye import accounts
-from birdseye.auth_view import USER_KEY, current_user, require_login, sign_out
+from birdseye.auth_view import USER_KEY, current_user, render_account_sidebar, require_login
 from birdseye.resume_extraction import FORMATS, MAX_UPLOAD_MB, ResumeError, ResumeJob, extract_resume
 from birdseye.resume_import import save_resume
 
@@ -27,6 +27,10 @@ def date_to_month(value: date | None) -> str | None:
     return value.isoformat()[:7] if pd.notna(value) else None
 
 
+st.set_page_config(page_title="Upload Resume · Birdseye", layout="wide")
+# Same sidebar as the other pages, so there are links back to the dashboard and profile.
+# Signed-out users get the sign-in forms in the page instead (require_login below).
+render_account_sidebar(show_sign_in=False)
 st.title("Resume upload")
 user = current_user()
 owner = st.session_state.get(USER_KEY) if user else None
@@ -36,7 +40,6 @@ if owner != st.session_state.get("resume_owner"):
     st.session_state["resume_owner"] = owner
 if user is None:
     require_login()
-st.sidebar.button("Sign out", on_click=sign_out)
 
 notice = st.session_state.pop("resume_notice", None)
 if notice:

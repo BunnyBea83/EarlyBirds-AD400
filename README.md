@@ -159,6 +159,12 @@ or create an account (optional)** in the dashboard sidebar. Once signed in, the
 sidebar shows your name and a **Sign out** button. Reloading the browser tab also
 signs you out. Passwords are stored only as salted scrypt hashes, never as plain text.
 
+Once signed in, open **Account** from the sidebar to see and edit your profile: target
+role, location, skills (search by name or synonym), work experience and current resume.
+**Edit profile** opens a form; **Save** checks and saves it, **Cancel** discards your
+changes. Jobs are added with **Add a job** and deleted with **Remove**. You can only ever
+see and change your own profile.
+
 To make a page that only signed-in users can see, call `require_login()` from
 `birdseye.auth_view` at the top of it. It returns the signed-in user, or shows the
 sign-in forms and stops the page.
@@ -221,6 +227,9 @@ storage, and batch processing. Running it as `python -m pytest`, rather than pla
 ├── docs/
 │   ├── data/cleaning_report.md  Latest cleaning results (generated)
 │   └── images/                  Logo and other images
+├── app.py                       Dashboard (main page)
+├── pages/
+│   └── 2_Account.py             Account page: view and edit your profile (signed-in users)
 ├── data/                        Local data (see data/README.md; never committed)
 │   ├── raw/                     Downloaded Kaggle files
 │   ├── processed/birdseye.db    Cleaned database (generated)

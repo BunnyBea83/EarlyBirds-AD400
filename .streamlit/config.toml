@@ -1,0 +1,3 @@
+[client]
+# Our own sidebar links (render_page_links in auth_view.py) replace Streamlit's automatic page list
+showSidebarNavigation = false
