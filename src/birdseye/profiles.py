@@ -255,13 +255,7 @@ def add_experience(
 ) -> int:
     """Add a job to a user's work history and return its ID. Dates are "YYYY-MM"; no end date means current."""
     _check_source(source)
-    title = _clean_text(title, "Job title")
-    company = _clean_text(company, "Company")
-    start_date = _check_month(start_date, "Start month")
-    end_date = _check_month(end_date, "End month")
-    # Text dates in YYYY-MM form compare correctly
-    if start_date and end_date and end_date < start_date:
-        raise ProfileError("End month can't be before the start month.")
+    title, company, start_date, end_date = _check_job(title, company, start_date, end_date)
     with conn:
         cursor = conn.execute(
             "INSERT INTO profile_experience(user_id, title, company, start_date, end_date, source, added_at)"
@@ -269,6 +263,31 @@ def add_experience(
             (user_id, title, company, start_date, end_date, source, _now()),
         )
     return cursor.lastrowid
+
+
+def update_experience(
+    conn: sqlite3.Connection,
+    user_id: int,
+    experience_id: int,
+    *,
+    title: str,
+    company: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> bool:
+    """Change one of the user's jobs, with the same checks as add_experience.
+
+    Returns False if the job doesn't exist or belongs to someone else. The job keeps its source.
+    """
+    title, company, start_date, end_date = _check_job(title, company, start_date, end_date)
+    with conn:
+        # Matching user_id too means a user can never change another user's job
+        updated = conn.execute(
+            "UPDATE profile_experience SET title = ?, company = ?, start_date = ?, end_date = ?"
+            " WHERE experience_id = ? AND user_id = ?",
+            (title, company, start_date, end_date, experience_id, user_id),
+        ).rowcount
+    return updated == 1
 
 
 def remove_experience(conn: sqlite3.Connection, user_id: int, experience_id: int) -> bool:
@@ -302,6 +321,20 @@ def _check_skills(skills: list[str]) -> dict[str, str]:
         skill = _clean_text(skill, "Skill")
         wanted.setdefault(skill.casefold(), skill)
     return wanted
+
+
+def _check_job(
+    title: str, company: str, start_date: str | None, end_date: str | None
+) -> tuple[str, str, str | None, str | None]:
+    """Cleaned title, company, start and end month. Raise ProfileError if any is bad."""
+    title = _clean_text(title, "Job title")
+    company = _clean_text(company, "Company")
+    start_date = _check_month(start_date, "Start month")
+    end_date = _check_month(end_date, "End month")
+    # Text dates in YYYY-MM form compare correctly
+    if start_date and end_date and end_date < start_date:
+        raise ProfileError("End month can't be before the start month.")
+    return title, company, start_date, end_date
 
 
 def _write_details(conn: sqlite3.Connection, user_id: int, location: str, target_role: str) -> None:

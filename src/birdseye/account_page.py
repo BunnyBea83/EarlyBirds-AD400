@@ -21,6 +21,8 @@ from birdseye.skills_catalog import SKILLS
 EDITING_KEY = "account_editing"
 NOTICE_KEY = "account_page_notice"
 JOB_FORM_KEY = "account_job_form_version"
+# ID of the job whose edit form is open, if any
+EDIT_JOB_KEY = "account_editing_job"
 # Version number for the account settings forms; a new number after a change gives empty forms
 SETTINGS_FORM_KEY = "account_settings_form_version"
 
@@ -30,6 +32,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Shown in the target role dropdown when no role is chosen
 NO_ROLE = "Not set"
+
+# Job dates: shown and typed month first, and the oldest year that can be picked
+DATE_FORMAT = "MM/DD/YYYY"
+DATE_HINT = "month / day / year"
+EARLIEST_YEAR = 1950
 
 # ---------------------------------------------------------------
 #     Page
@@ -133,21 +140,32 @@ def render_edit_form(user: User, profile: profiles.Profile) -> None:
 # ---------------------------------------------------------------
 
 def render_experience(user_id: int, profile: profiles.Profile) -> None:
-    """List of jobs, each with a Remove button, and a form to add a job."""
+    """List of jobs, each with Edit and Remove buttons, and a form to add a job."""
     st.header("Work experience")
     if not profile.experience:
         st.caption("No jobs added yet.")
 
+    editing_id = st.session_state.get(EDIT_JOB_KEY)
     # One row per job, current jobs first
     for job in profile.experience:
-        text_col, button_col = st.columns([4, 1])
+        # The job being edited shows its form in place of its row
+        if job.experience_id == editing_id:
+            render_edit_job_form(user_id, job)
+            continue
+        text_col, button_col = st.columns([3, 1], vertical_alignment="center")
         text_col.markdown(f"**{job.title}**, {job.company}")
         dates = f"{_format_month(job.start_date) or 'Start not given'} – {_format_month(job.end_date) or 'present'}"
         text_col.caption(dates + (" · from resume" if job.source == "resume" else ""))
-        if button_col.button("Remove", key=f"remove-job-{job.experience_id}"):
+        # Edit and Remove side by side at the right, close together
+        buttons = button_col.container(horizontal=True, horizontal_alignment="right", gap="xsmall")
+        buttons.button(
+            "Edit", key=f"edit-job-{job.experience_id}", on_click=_start_editing_job, args=(job.experience_id,)
+        )
+        if buttons.button("Remove", key=f"remove-job-{job.experience_id}"):
             # The user ID from the session makes sure only their own job can be removed
             with closing(accounts.connect()) as conn:
                 profiles.remove_experience(conn, user_id, job.experience_id)
+            st.session_state.pop(EDIT_JOB_KEY, None)
             st.session_state[NOTICE_KEY] = f"Removed {job.title}, {job.company}."
             st.rerun()
 
@@ -160,27 +178,16 @@ def render_add_job_form(user_id: int) -> None:
     # A new version number after each added job gives a fresh, empty form
     version = st.session_state.get(JOB_FORM_KEY, 0)
     with st.form(f"add-job-{version}"):
-        title = st.text_input("Job title", max_chars=profiles.MAX_TEXT_LENGTH, key=f"job-title-{version}")
-        company = st.text_input("Company", max_chars=profiles.MAX_TEXT_LENGTH, key=f"job-company-{version}")
-        start_col, end_col = st.columns(2)
-        # Only the month and year are saved, the day is ignored, add_experience checks for proper start and end date setup
-        # Date inputs limit the user to not pick future dates
-        start = start_col.date_input(
-            "Start month", value=None, min_value=date(1950, 1, 1), max_value=date.today(), key=f"job-start-{version}"
-        )
-        end = end_col.date_input(
-            "End month", value=None, min_value=date(1950, 1, 1), max_value=date.today(), key=f"job-end-{version}"
-        )
-        current = st.checkbox("I currently work here", key=f"job-current-{version}")
+        fields = _job_fields(f"job-{{}}-{version}")
         added = st.form_submit_button("Add job")
 
     if not added:
         return
     try:
+        title, company, start_date, end_date = _checked_job_fields(*fields)
         with closing(accounts.connect()) as conn:
             profiles.add_experience(
-                conn, user_id, title=title, company=company,
-                start_date=_to_month(start), end_date=None if current else _to_month(end),
+                conn, user_id, title=title, company=company, start_date=start_date, end_date=end_date,
             )
     except ProfileError as error:
         # Missing title or company, or end before start: keep what they typed so they can fix it
@@ -189,6 +196,111 @@ def render_add_job_form(user_id: int) -> None:
     st.session_state[NOTICE_KEY] = f"Added {title.strip()}, {company.strip()}."
     st.session_state[JOB_FORM_KEY] = version + 1
     st.rerun()
+
+
+def render_edit_job_form(user_id: int, job: profiles.Experience) -> None:
+    """Edit form for one job, filled from what's saved. Save checks and saves; Cancel discards."""
+    with st.form(f"edit-job-{job.experience_id}"):
+        st.markdown(f"**Edit {job.title}, {job.company}**")
+        fields = _job_fields(f"edit-job-{{}}-{job.experience_id}", job)
+        save_col, cancel_col = st.columns(2)
+        saved = save_col.form_submit_button("Save job", type="primary")
+        cancelled = cancel_col.form_submit_button("Cancel")
+
+    if cancelled:
+        st.session_state.pop(EDIT_JOB_KEY, None)
+        st.rerun()
+    if not saved:
+        return
+    try:
+        # A current job starts with "I currently work here" ticked. Picking an end date for it
+        # means the job has ended, even if the box is left ticked.
+        title, company, start_date, end_date = _checked_job_fields(*fields, end_date_wins=_is_current(job))
+        with closing(accounts.connect()) as conn:
+            # The user ID from the session makes sure only their own job can be changed
+            found = profiles.update_experience(
+                conn, user_id, job.experience_id,
+                title=title, company=company, start_date=start_date, end_date=end_date,
+            )
+    except ProfileError as error:
+        # Bad input: nothing was saved; show why and stay in the form
+        st.error(str(error))
+        return
+    st.session_state.pop(EDIT_JOB_KEY, None)
+    st.session_state[NOTICE_KEY] = (
+        f"Saved {title.strip()}, {company.strip()}." if found else "That job no longer exists."
+    )
+    st.rerun()
+
+
+def _job_fields(key: str, job: profiles.Experience | None = None) -> tuple:
+    """Title, company, start, end and current-job inputs, filled from `job` if given.
+
+    `key` has a {} where each field's name goes, e.g. "job-{}-0" gives "job-title-0".
+    Returns (title, company, start date, end date, current).
+    """
+    title = st.text_input(
+        "Job title", value=job.title if job else "", max_chars=profiles.MAX_TEXT_LENGTH, key=key.format("title")
+    )
+    company = st.text_input(
+        "Company", value=job.company if job else "", max_chars=profiles.MAX_TEXT_LENGTH, key=key.format("company")
+    )
+    start_col, end_col = st.columns(2)
+    # Calendar pickers in month/day/year order. Only the month and year are saved.
+    # Future dates can't be picked.
+    start = start_col.date_input(
+        "Start date", value=_from_month(job.start_date) if job else None, format=DATE_FORMAT,
+        min_value=date(EARLIEST_YEAR, 1, 1), max_value=date.today(), key=key.format("start"),
+    )
+    end = end_col.date_input(
+        "End date", value=_from_month(job.end_date) if job else None, format=DATE_FORMAT,
+        min_value=date(EARLIEST_YEAR, 1, 1), max_value=date.today(), key=key.format("end"),
+    )
+    current = st.checkbox(
+        "I currently work here", value=bool(job and _is_current(job)), key=key.format("current"),
+    )
+    return title, company, start, end, current
+
+
+def _checked_job_fields(
+    title: str,
+    company: str,
+    start: date | None,
+    end: date | None,
+    current: bool,
+    *,
+    end_date_wins: bool = False,
+) -> tuple[str, str, str | None, str | None]:
+    """Title, company and "YYYY-MM" months from the job inputs. Raise ProfileError for missing or bad dates.
+
+    A start date is required, and an end date unless "I currently work here" is ticked.
+    Streamlit gives None for a date it can't read (e.g. one typed in the wrong order),
+    so requiring the dates means a date that didn't take shows an error instead of
+    saving the job without it.
+
+    When both an end date and "I currently work here" are given, the tick wins and the end
+    date is dropped, unless end_date_wins is True (editing a current job, where the box
+    starts ticked, so a picked end date is the change the user made).
+
+    Checks the full picked dates: only months are saved, so profiles.py can't see that
+    June 20 to June 5 of the same year is backwards.
+    """
+    # Same order as the form: title and company first (profiles.py checks them fully)
+    for value, label in ((title, "Job title"), (company, "Company")):
+        if not (value or "").strip():
+            raise ProfileError(f"{label} is required.")
+    if current and not (end_date_wins and end):
+        end = None
+        current_job = True
+    else:
+        current_job = current and end is None
+    if start is None:
+        raise ProfileError(f"Pick a start date ({DATE_HINT}).")
+    if end is None and not current_job:
+        raise ProfileError(f"Pick an end date ({DATE_HINT}), or tick \"I currently work here\".")
+    if end and end < start:
+        raise ProfileError("End date can't be before the start date.")
+    return title, company, _to_month(start), _to_month(end)
 
 # ---------------------------------------------------------------
 #     Resume
@@ -354,6 +466,21 @@ def _skill_label(name: str) -> str:
     """Skill name with its synonyms, so typing a synonym finds it, e.g. "Microsoft Excel (excel, ms excel)"."""
     synonyms = _SYNONYMS.get(name, ())
     return f"{name} ({', '.join(synonyms)})" if synonyms else name
+
+
+def _is_current(job: profiles.Experience) -> bool:
+    """A saved job with a start but no end month is a current job."""
+    return bool(job.start_date and not job.end_date)
+
+
+def _start_editing_job(experience_id: int) -> None:
+    """Open the edit form for one job (only one at a time)."""
+    st.session_state[EDIT_JOB_KEY] = experience_id
+
+
+def _from_month(value: str | None) -> date | None:
+    """ "2024-06" as June 1, 2024, or None."""
+    return datetime.strptime(value, "%Y-%m").date() if value else None
 
 
 def _to_month(value: date | None) -> str | None:
