@@ -11,20 +11,14 @@ def render_course_recommendations(
 ) -> None:
     """Recompute results on every dashboard rerun from the current profile."""
     st.header("Course recommendations")
-    interest_input = st.text_input(
-        "Learning interests", key="learning-interests", placeholder="Analytics, research",
-        help="Separate interests with commas."
+    interest_options = sorted({interest for course in COURSES for interest in course.interests})
+    interests = st.multiselect(
+        "Learning interests", interest_options, key="learning-interests",
+        placeholder="Select learning interests (optional)",
     )
-    interests = [interest.strip() for interest in interest_input.split(",") if interest.strip()]
-    missing = []
-    if not skills:
-        missing.append('Add a skill under "Your skills"')
-    if not interests:
-        missing.append("Enter a learning interest above")
-    if not career_goal:
-        missing.append('Choose a target role under "Role skill profile"')
-    if missing:
-        st.info("Complete your learning profile to get recommendations. " + ". ".join(missing) + ".")
+    if not (skills or interests or career_goal):
+        st.info("Complete your learning profile to get recommendations. Add a skill under "
+                '"Your skills", choose a target role, or select a learning interest.')
         return
 
     recommendations = rank_courses(

@@ -1,8 +1,9 @@
+from contextlib import closing
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from birdseye import course_recommendations_view
+from birdseye import accounts, auth_view, course_recommendations_view, profiles
 from birdseye.course_catalog import COURSES
 from birdseye.course_recommendations import rank_courses
 
@@ -32,9 +33,14 @@ def test_dashboard_refreshes_recommendations_when_learning_profile_changes(monke
     assert not app.exception
     assert any("Complete your learning profile" in message.value for message in app.info)
 
+    app.multiselect(key="demo-skills").set_value(["Python"]).run()
+    assert SQL_COURSE in [element.value for element in app.text]
+    assert "Python Essential Training" not in [element.value for element in app.text]
+    assert app.selectbox(key="target-role").value is None
+    assert app.multiselect(key="learning-interests").value == []
+
     app.selectbox(key="target-role").select("Data Analyst")
-    app.multiselect(key="demo-skills").set_value(["Python"])
-    app.text_input(key="learning-interests").set_value("Analytics, Databases").run()
+    app.multiselect(key="learning-interests").set_value(["Analytics", "Databases"]).run()
     assert not app.exception
     titles = [element.value for element in app.text]
     assert titles.index(SQL_COURSE) < titles.index(VISUALIZATION_COURSE)
@@ -49,12 +55,32 @@ def test_dashboard_refreshes_recommendations_when_learning_profile_changes(monke
     assert VISUALIZATION_COURSE not in [element.value for element in app.text]
 
     app.selectbox(key="target-role").select("Marketing Manager")
-    app.text_input(key="learning-interests").set_value("Research").run()
+    app.multiselect(key="learning-interests").set_value(["Research"]).run()
     assert "Market Research Foundations" in [element.value for element in app.text]
     assert SQL_COURSE not in [element.value for element in app.text]
 
     monkeypatch.setattr(course_recommendations_view, "COURSES", COURSES[:1])
     app.selectbox(key="target-role").select("Registered Nurse")
-    app.text_input(key="learning-interests").set_value("Unmatched topic").run()
+    app.run()
     assert not app.exception
     assert any("No courses match" in message.value for message in app.info)
+
+
+
+def test_dashboard_recommends_from_saved_skills_on_first_load(monkeypatch, tmp_path):
+    monkeypatch.setenv("BIRDSEYE_ACCOUNTS_DB", str(tmp_path / "accounts.db"))
+    monkeypatch.setattr(accounts, "SCRYPT_N", 2**10)
+    with closing(accounts.connect()) as conn:
+        user = accounts.create_user(conn, "Jane", "Doe", "jane@example.com", "password1")
+        profiles.add_skill(conn, user.user_id, "Python", source="resume")
+
+    app = AppTest.from_file(str(APP))
+    app.session_state[auth_view.USER_KEY] = (user.user_id, user.email)
+    app.run()
+    app.sidebar.checkbox[0].check().run()
+
+    assert not app.exception
+    assert app.multiselect(key="demo-skills").value == []
+    assert app.multiselect(key="learning-interests").value == []
+    assert SQL_COURSE in [element.value for element in app.text]
+    assert "Python Essential Training" not in [element.value for element in app.text]
