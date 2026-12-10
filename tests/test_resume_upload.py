@@ -26,6 +26,29 @@ def test_resume_validation():
         extract_resume("resume.txt", b"\xff")
 
 
+def test_save_resume_rejects_too_long_text(tmp_path, monkeypatch):
+    """Resume import uses the same 100-character limit as the account page."""
+    from birdseye.resume_extraction import ResumeJob
+    from birdseye.resume_import import save_resume
+
+    db = tmp_path / "accounts.db"
+    monkeypatch.setenv("BIRDSEYE_ACCOUNTS_DB", str(db))
+    monkeypatch.setattr(accounts, "SCRYPT_N", 2**10)
+    draft = extract_resume("resume.txt", RESUME)
+    long_text = "x" * (profiles.MAX_TEXT_LENGTH + 1)
+    with closing(accounts.connect(db)) as conn:
+        user = accounts.create_user(conn, "Jane", "Example", "jane@example.com", "password1")
+        with pytest.raises(ResumeError, match="Skill must be 100"):
+            save_resume(conn, user, draft, [long_text], [])
+        with pytest.raises(ResumeError, match="Job title must be 100"):
+            save_resume(conn, user, draft, [], [ResumeJob(long_text, "Example Co", None, None)])
+        with pytest.raises(ResumeError, match="Company must be 100"):
+            save_resume(conn, user, draft, [], [ResumeJob("Analyst", long_text, None, None)])
+        # Nothing was saved
+        assert profiles.get_profile(conn, user.user_id).skills == []
+        assert profiles.get_current_resume(conn, user.user_id) is None
+
+
 def test_extract_text_pdf():
     pdf = PdfWriter()
     page = pdf.add_blank_page(width=612, height=792)

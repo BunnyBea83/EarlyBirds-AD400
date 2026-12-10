@@ -183,3 +183,8 @@ def test_removing_the_last_skill_brings_back_the_prompt(app):
     assert list(at.info) == []
     at.button(key=f"remove_skill_{python_id}").click().run()
     assert len(at.info) == 1
+
+
+def test_searching_js_finds_javascript_in_the_skill_picker(conn):
+    assert "JavaScript" in names(search_skills(conn, "JS"))
+    assert "JavaScript" in names(search_skills(conn, "js"))

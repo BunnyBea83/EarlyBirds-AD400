@@ -9,9 +9,11 @@ browser tab and can't be changed by the user. Reloading the tab signs the user o
 """
 
 from contextlib import closing
+from pathlib import Path
 from secrets import token_hex
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 from birdseye import accounts
 from birdseye.accounts import AccountError, User
@@ -20,6 +22,19 @@ from birdseye.accounts import AccountError, User
 USER_KEY = "signed_in_user_id"
 # Session state key for a message to show after the page reruns.
 NOTICE_KEY = "account_notice"
+
+# Sidebar links to each page: (file, label, icon). A page's link only shows once its file exists.
+PAGE_LINKS = [
+    ("app.py", "Birdseye Dashboard", ":material/dashboard:"),
+    ("pages/1_Resume_Upload.py", "Upload Resume", ":material/upload_file:"),
+    ("pages/2_Account.py", "View Profile", ":material/person:"),
+]
+# Sidebar links on the profile pages (Your profile and Manage account), under an "Account" heading
+PROFILE_LINKS = [
+    ("pages/2_Account.py", "Your profile", ":material/badge:"),
+    ("pages/3_Manage_Account.py", "Manage account", ":material/manage_accounts:"),
+]
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Show Streamlit's "Press Enter to submit form" hint below a field, once typing pauses this long.
 HINT_DELAY_MS = 800
@@ -94,10 +109,18 @@ def require_login() -> User:
 #     Sidebar
 # ---------------------------------------------------------------
 
-def render_account_sidebar() -> User | None:
-    """Show who is signed in with a Sign out button, or the optional sign-in forms."""
+def render_account_sidebar(*, show_sign_in: bool = True, profile_menu: bool = False) -> User | None:
+    """Show who is signed in with a Sign out button, or the optional sign-in forms.
+
+    Pass show_sign_in=False on pages that use require_login(): they already show the
+    sign-in forms in the page, so the sidebar leaves them out instead of showing them twice.
+    Pass profile_menu=True on the profile pages to show the Your profile / Manage account menu.
+    """
     user = current_user()
     with st.sidebar:
+        # Links to each page, with friendly names
+        render_page_links(profile_menu=profile_menu)
+
         # Show a message saved before the last rerun, then remove it so it appears once.
         notice = st.session_state.pop(NOTICE_KEY, None)
         if notice:
@@ -107,16 +130,47 @@ def render_account_sidebar() -> User | None:
             # Signed in: show their name and a Sign out button
             st.caption(f"Signed in as **{user.first_name} {user.last_name}** ({user.email})")
             st.button("Sign out", key="sign-out", on_click=sign_out)
-        else:
+            # Separate the account section from the dashboard options below it.
+            st.divider()
+        elif show_sign_in:
             # Signed out: the forms sit in an expander that starts closed, so it's easy to ignore.
             with st.expander("Sign in or create an account (optional)"):
                 render_account_forms(key="sidebar")
-
-        # Separate the account section from the dashboard options below it.
-        st.divider()
+            st.divider()
     return user
 
 
+def render_page_links(*, profile_menu: bool = False) -> None:
+    """Sidebar links to each page that exists (replaces Streamlit's automatic page list).
+
+    On the profile pages (profile_menu=True): a link back to the dashboard, then an
+    "Account" heading with Your profile and Manage account. Everywhere else: PAGE_LINKS.
+    """
+    if profile_menu:
+        if not _page_link("app.py", "Birdseye Dashboard", ":material/arrow_back:"):
+            return
+        st.markdown("**Account**")
+        links = PROFILE_LINKS
+    else:
+        links = PAGE_LINKS
+    for path, label, icon in links:
+        if not _page_link(path, label, icon):
+            return
+    st.divider()
+
+
+def _page_link(path: str, label: str, icon: str) -> bool:
+    """Show a link to a page if its file exists. Returns False when there are no pages to link to."""
+    if not (_REPO_ROOT / path).exists():
+        return True
+    try:
+        st.page_link(path, label=label, icon=icon)
+    except StreamlitAPIException:
+        # Not running as the full app (e.g. in tests), so there are no pages to link to
+        return False
+    return True
+
+    
 def render_account_forms(*, key: str) -> None:
     """Sign in and Create account tabs. `key` keeps widget names unique where the forms appear twice."""
     # Show the "Press Enter to submit form" hint below each field after a pause in typing.

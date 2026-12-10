@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
 from birdseye.accounts import User
+from birdseye.profiles import MAX_TEXT_LENGTH
 from birdseye.resume_extraction import ResumeDraft, ResumeError, ResumeJob
 from birdseye.skills_catalog import SKILLS
 
@@ -35,12 +36,20 @@ def _job_key(title: str, company: str, start_date: str | None) -> tuple[str, str
     return _normalize(title), _normalize(company), start_date
 
 
+def _check_length(value: str, label: str) -> None:
+    """Same length limit as editing the profile on the account page."""
+    if len(value) > MAX_TEXT_LENGTH:
+        raise ResumeError(f"{label} must be {MAX_TEXT_LENGTH} characters or fewer: {value[:30]}...")
+
+
 def _jobs_for_save(jobs: list[ResumeJob]) -> list[ResumeJob]:
     cleaned = []
     for job in jobs:
         title, company = job.title.strip(), job.company.strip()
         if not title or not company:
             raise ResumeError("Each job needs a title and company. Remove any rows you do not want to keep.")
+        _check_length(title, "Job title")
+        _check_length(company, "Company")
         for month in (job.start_date, job.end_date):
             if month:
                 try:
@@ -63,6 +72,10 @@ def save_resume(
 ) -> ImportResult:
     """Append confirmed items, preserving existing profile data and prior resumes."""
     jobs = _jobs_for_save(jobs)
+    # Check every skill before saving anything, so one bad entry means nothing changes
+    skills = [" ".join(skill.split()) for skill in skills]
+    for skill in skills:
+        _check_length(skill, "Skill")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     user_id = user.user_id
     with conn:
