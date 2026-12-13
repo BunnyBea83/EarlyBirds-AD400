@@ -7,8 +7,11 @@ from pathlib import Path
 
 import streamlit as st
 
+from birdseye import accounts
+from birdseye.profiles import get_profile
 from birdseye.charts.heatmap import skill_heatmap
 from birdseye.charts.top_skills import top_skills_chart
+from birdseye.course_recommendations_view import render_course_recommendations
 from birdseye.role_profiles import MAX_PROFILE_SKILLS, MissingRoleProfiles, load_role_profile, profile_skills
 from birdseye.role_selector import ALL_POSTINGS, render_role_dropdown
 from birdseye.skill_input import render_skill_input
@@ -18,8 +21,6 @@ from birdseye.skill_search import list_skills
 from birdseye.skill_summary import MissingSkillTables, load_summary, summarize
 from birdseye.posting_picker_view import HEADER as POSTING_HEADER, render_posting_picker
 from birdseye.posting_comparison_view import render_posting_comparison
-from birdseye.posting_picker_view import HEADER as POSTING_HEADER, render_posting_picker
-from birdseye.skill_summary import MissingSkillTables
 from birdseye.skill_kind_summary import load_kind_summary
 from birdseye.skill_kind_view import HEADER as KIND_HEADER, render_kind_summary
 from birdseye.role_comparison_view import render_role_comparison
@@ -45,7 +46,7 @@ def demo_summary():
 st.set_page_config(page_title="Birdseye View", layout="wide")
 st.title("Birdseye View")
 # Optional sign-in and account creation sidebar
-render_account_sidebar()
+user = render_account_sidebar()
 demo = st.sidebar.checkbox("Use synthetic demo data")
 database = None  # only set to a real path when not in demo mode
 if demo:
@@ -147,7 +148,9 @@ render_role_comparison(roles)
 
 
 if database is None:
-    st.caption("Skill selection uses the real database. Turn off the synthetic demo data to use it.")
+    st.subheader("Your skills")
+    demo_skills = sorted({row["skill"] for role in roles.values() for row in role["top_skills"]})
+    selected_skill_names = set(st.multiselect("Select sample skills", demo_skills, key="demo-skills"))
 else:
     try:
         with closing(sqlite3.connect(database)) as conn:
@@ -165,6 +168,23 @@ if demo:
 else:
     render_skill_gap(target_role, profile, selected_skill_names)
 
+# --- TA4-9: Saved skills and the current dashboard selections ---
+recommendation_skills = selected_skill_names
+recommendation_goal = target_role
+recommendation_role_profile = profile
+if user is not None:
+    try:
+        with closing(accounts.connect()) as conn:
+            saved_profile = get_profile(conn, user.user_id)
+        recommendation_skills = selected_skill_names.union(saved_profile.skills)
+        if target_role is None and saved_profile.target_role:
+            recommendation_goal = saved_profile.target_role
+            recommendation_role_profile = roles.get(recommendation_goal, {}).get("top_skills")
+    except sqlite3.Error:
+        st.warning("Could not load saved profile skills. Recommendations use the current dashboard selections.")
+
+render_course_recommendations(recommendation_skills, recommendation_goal, recommendation_role_profile)
+
 # --- TA4-83 / TA4-84: Search postings, choose two to five, and compare their skills ---
 if demo:
     st.header(POSTING_HEADER)
@@ -179,4 +199,3 @@ else:
     except sqlite3.Error as error:
         st.error("Could not search or compare the postings in the database.")
         st.code(str(error), language="text")
- 
