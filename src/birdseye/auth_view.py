@@ -32,7 +32,7 @@ PAGE_LINKS = [
 # Sidebar links on the profile pages (Your profile and Manage account), under an "Account" heading
 PROFILE_LINKS = [
     ("pages/2_Account.py", "Your profile", ":material/badge:"),
-    ("pages/3_Manage_Account.py", "Manage account", ":material/manage_accounts:"),
+    ("pages/3_Manage_Account.py", "Manage Account", ":material/manage_accounts:"),
 ]
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 

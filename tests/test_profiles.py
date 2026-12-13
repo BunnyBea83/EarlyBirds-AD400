@@ -247,6 +247,23 @@ def test_save_profile_rolls_back_if_a_write_fails(conn, user, monkeypatch):
     assert (profile.location, profile.target_role) == ("Seattle, WA", "Data Analyst")
 
 
+def test_update_experience_changes_only_your_own_job(conn, user):
+    """update_experience checks like add_experience, keeps the source, and only touches the owner's job."""
+    job_id = profiles.add_experience(conn, user.user_id, title="Analyst", company="Acme", start_date="2022-01", source="resume")
+    assert profiles.update_experience(
+        conn, user.user_id, job_id, title=" Lead ", company="Acme", start_date="2022-01", end_date="2024-03"
+    )
+    [job] = profiles.get_profile(conn, user.user_id).experience
+    assert (job.title, job.end_date, job.source) == ("Lead", "2024-03", "resume")
+
+    with pytest.raises(profiles.ProfileError, match="can't be before"):
+        profiles.update_experience(conn, user.user_id, job_id, title="Lead", company="Acme",
+                                   start_date="2022-01", end_date="2021-12")
+    # Someone else's user ID changes nothing
+    assert not profiles.update_experience(conn, user.user_id + 1, job_id, title="X", company="Y")
+    assert profiles.get_profile(conn, user.user_id).experience[0].title == "Lead"
+
+
 def test_users_can_only_remove_their_own_jobs(conn, user):
     """remove_experience only removes a job that belongs to the given user."""
     other = accounts.create_user(conn, "Jane", "Doe", "jane@example.com", "password2")

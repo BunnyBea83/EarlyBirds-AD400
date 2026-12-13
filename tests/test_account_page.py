@@ -83,6 +83,11 @@ def _button(app, label):
     return [b for b in app.button if b.label == label][0]
 
 
+def _pick(app, key, which, day):
+    """Pick a date in a job form's calendar. `key` is e.g. "job-{}-0"; `which` is "start" or "end"."""
+    app.date_input(key=key.format(which)).set_value(day)
+
+
 def _markdown(app):
     """All plain text on the page."""
     return [m.value for m in app.markdown]
@@ -248,8 +253,8 @@ def test_add_a_job(app, john, accounts_db):
     """Adding a job saves it, shows a message, and empties the form."""
     app.text_input(key="job-title-0").input("Data Engineer")
     app.text_input(key="job-company-0").input("Contoso")
-    app.date_input(key="job-start-0").set_value(date(2022, 3, 15))
-    app.date_input(key="job-end-0").set_value(date(2024, 5, 1))
+    _pick(app, "job-{}-0", "start", date(2022, 3, 1))
+    _pick(app, "job-{}-0", "end", date(2024, 5, 1))
     app = _button(app, "Add job").click().run()
 
     assert [s.value for s in app.success] == ["Added Data Engineer, Contoso."]
@@ -263,7 +268,8 @@ def test_current_job_has_no_end_month(app, john, accounts_db):
     """Ticking "I currently work here" saves the job with no end month."""
     app.text_input(key="job-title-0").input("Lead")
     app.text_input(key="job-company-0").input("Fabrikam")
-    app.date_input(key="job-end-0").set_value(date(2024, 5, 1))
+    _pick(app, "job-{}-0", "start", date(2023, 1, 1))
+    _pick(app, "job-{}-0", "end", date(2024, 5, 1))
     app.checkbox(key="job-current-0").check()
     app = _button(app, "Add job").click().run()
 
@@ -287,6 +293,124 @@ def test_remove_a_job(app, john, accounts_db):
     assert [s.value for s in app.success] == ["Removed Analyst, Acme."]
     assert _profile(accounts_db, john.user_id).experience == []
     assert "No jobs added yet." in [c.value for c in app.caption]
+def test_end_date_before_start_is_rejected(app, john, accounts_db):
+    """An end month before the start month shows an error, keeps what was picked, and saves nothing."""
+    app.text_input(key="job-title-0").input("Intern")
+    app.text_input(key="job-company-0").input("Contoso")
+    _pick(app, "job-{}-0", "start", date(2026, 11, 1))
+    _pick(app, "job-{}-0", "end", date(2018, 3, 1))
+    app = _button(app, "Add job").click().run()
+
+    assert [e.value for e in app.error] == ["End date can't be before the start date."]
+    assert app.date_input(key="job-start-0").value == date(2026, 11, 1)
+    assert len(_profile(accounts_db, john.user_id).experience) == 1
+
+
+def test_end_date_before_start_in_the_same_month_is_rejected(app, john, accounts_db):
+    """Only months are saved, but the picked days are checked too: June 20 to June 5 is backwards."""
+    app.text_input(key="job-title-0").input("Intern")
+    app.text_input(key="job-company-0").input("Contoso")
+    _pick(app, "job-{}-0", "start", date(2023, 6, 20))
+    _pick(app, "job-{}-0", "end", date(2023, 6, 5))
+    app = _button(app, "Add job").click().run()
+
+    assert [e.value for e in app.error] == ["End date can't be before the start date."]
+    assert len(_profile(accounts_db, john.user_id).experience) == 1
+
+
+# Run once for each missing date: no start, and no end without "I currently work here"
+@pytest.mark.parametrize("start, end, message", [
+    (None, date(2020, 5, 1), "Pick a start date"),
+    (date(2020, 5, 1), None, "Pick an end date"),
+])
+def test_missing_job_dates_are_rejected(app, john, accounts_db, start, end, message):
+    """A blank date (or one Streamlit couldn't read, which it also gives as blank) shows an error and saves nothing."""
+    app.text_input(key="job-title-0").input("Intern")
+    app.text_input(key="job-company-0").input("Contoso")
+    if start:
+        _pick(app, "job-{}-0", "start", start)
+    if end:
+        _pick(app, "job-{}-0", "end", end)
+    app = _button(app, "Add job").click().run()
+
+    assert len(app.error) == 1 and app.error[0].value.startswith(message)
+    assert app.text_input(key="job-title-0").value == "Intern"
+    assert len(_profile(accounts_db, john.user_id).experience) == 1
+
+
+def test_date_boxes_are_month_first(app):
+    """The calendars show and take dates as month / day / year."""
+    assert app.date_input(key="job-start-0").proto.format == "MM/DD/YYYY"
+    assert app.date_input(key="job-end-0").proto.format == "MM/DD/YYYY"
+
+
+def test_edit_a_job(app, john, accounts_db):
+    """Edit opens a form filled from the saved job; Save job changes it and closes the form."""
+    job_id = _profile(accounts_db, john.user_id).experience[0].experience_id
+    app = _button(app, "Edit").click().run()
+    assert app.text_input(key=f"edit-job-title-{job_id}").value == "Analyst"
+    assert app.date_input(key=f"edit-job-start-{job_id}").value == date(2024, 6, 1)
+    assert app.checkbox(key=f"edit-job-current-{job_id}").value is True
+
+    app.text_input(key=f"edit-job-title-{job_id}").input("Senior Analyst")
+    app.checkbox(key=f"edit-job-current-{job_id}").uncheck()
+    _pick(app, f"edit-job-{{}}-{job_id}", "end", date(2025, 2, 1))
+    app = _button(app, "Save job").click().run()
+
+    assert [s.value for s in app.success] == ["Saved Senior Analyst, Acme."]
+    [job] = _profile(accounts_db, john.user_id).experience
+    assert (job.experience_id, job.title, job.start_date, job.end_date) == (job_id, "Senior Analyst", "2024-06", "2025-02")
+    assert not any(t.key == f"edit-job-title-{job_id}" for t in app.text_input)
+
+
+def test_end_date_on_a_current_job_saves_without_unticking(app, john, accounts_db):
+    """Picking an end date for a current job ends it, even with "I currently work here" still ticked."""
+    job_id = _profile(accounts_db, john.user_id).experience[0].experience_id
+    app = _button(app, "Edit").click().run()
+    assert app.checkbox(key=f"edit-job-current-{job_id}").value is True
+    _pick(app, f"edit-job-{{}}-{job_id}", "end", date(2025, 8, 1))
+    app = _button(app, "Save job").click().run()
+
+    assert _profile(accounts_db, john.user_id).experience[0].end_date == "2025-08"
+
+
+def test_ticking_current_on_an_ended_job_clears_its_end(app, john, accounts_db):
+    """For a job that has ended, ticking "I currently work here" still makes it current."""
+    with closing(accounts.connect(accounts_db)) as conn:
+        job_id = profiles.add_experience(conn, john.user_id, title="Clerk", company="Initech",
+                                         start_date="2020-01", end_date="2021-06")
+    app = app.run()
+    app = [b for b in app.button if b.key == f"edit-job-{job_id}"][0].click().run()
+    app.checkbox(key=f"edit-job-current-{job_id}").check()
+    app = _button(app, "Save job").click().run()
+
+    clerk = [j for j in _profile(accounts_db, john.user_id).experience if j.experience_id == job_id][0]
+    assert clerk.end_date is None
+
+
+def test_edit_a_job_rejects_end_before_start(app, john, accounts_db):
+    """A backwards date range shows an error, keeps the form open and saves nothing."""
+    job_id = _profile(accounts_db, john.user_id).experience[0].experience_id
+    app = _button(app, "Edit").click().run()
+    app.checkbox(key=f"edit-job-current-{job_id}").uncheck()
+    _pick(app, f"edit-job-{{}}-{job_id}", "end", date(2023, 1, 1))
+    app = _button(app, "Save job").click().run()
+
+    assert [e.value for e in app.error] == ["End date can't be before the start date."]
+    assert app.text_input(key=f"edit-job-title-{job_id}").value == "Analyst"
+    assert _profile(accounts_db, john.user_id).experience[0].end_date is None
+
+
+def test_cancel_editing_a_job(app, john, accounts_db):
+    """Cancel closes the form without saving."""
+    job_id = _profile(accounts_db, john.user_id).experience[0].experience_id
+    app = _button(app, "Edit").click().run()
+    app.text_input(key=f"edit-job-title-{job_id}").input("Changed")
+    app = _button(app, "Cancel").click().run()
+
+    assert _profile(accounts_db, john.user_id).experience[0].title == "Analyst"
+    assert not any(t.key == f"edit-job-title-{job_id}" for t in app.text_input)
+
 # ---------------------------------------------------------------
 #     Manage account page
 # ---------------------------------------------------------------
